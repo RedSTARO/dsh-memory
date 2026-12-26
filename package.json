@@ -1,0 +1,20 @@
+{
+  "name": "@local/dsh-memory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cross-session workspace notes and personal preferences for DeepSeek Harness.",
+  "type": "module",
+  "engines": { "dsh": "^0.3.0-rc.2" },
+  "exports": {
+    ".": "./index.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": ["index.js", "lib/*.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "scripts": { "test": "node --test" },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.20.0",
+    "zod": "4.6.6"
+  },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}
