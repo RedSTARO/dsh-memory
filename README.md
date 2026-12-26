@@ -1,52 +1,144 @@
-# 跨会话记忆 · DSH Memory
+# 跨会话记忆 · DSH Memory 2.1
 
-在工作区会话里说「记住，这个项目用 pnpm，提交前跑 pnpm test」。看到助手成功调用 `memory` 后，在同一工作区另开会话问「本地怎么跑测试？」。召回时可以展开对话里的 `dsh-memory` 上下文行查看依据。
+让同一工作区的新会话接着用你已经确认的约定。即使主助手没有调用 `memory`，插件也会在普通对话结束后另行检查这一轮有没有值得长期保存的内容。只保存筛选后的项目笔记，不把整段聊天当作长期记忆。
 
-默认由当前助手在对话中选择保存长期偏好、用户纠正和已确认的项目决定。**想确保保存，用 `/memory add`**。插件不会另外请求模型，不会把历史聊天、文件或工具日志批量导入记忆。需要翻查较早的约定时，也可以让助手搜索记忆。
+**从 1.x 升级请注意：**默认 `auto` 会使用当前会话的提供商和模型做额外推理，可能产生费用或消耗订阅额度。`/memory manual` 可停用额外推理，保留原有的助手工具和本地召回。`/memory off` 停止助手访问。过往会话正文检索和本机向量服务默认都未开启。
 
-## 在输入框管理
+## 设置 → 跨会话记忆
 
-命令直接在 DSH 主机执行，不需要模型调用。`ID` 从 `/memory list` 复制，不含括号。
+在 DSH 设置面板打开「跨会话记忆」。不需要编辑配置文件。上、下两个区域分别保存，保存前可以放弃修改。
+
+- **工作区设置**：先核对选中的工作区，再改模式或打开「允许检索过往会话」，点击「保存工作区设置」。可以选择没有打开会话的其他工作区。这里和 `/memory` 命令共用同一份偏好，不返回笔记正文。切换到「跟随默认」即可撤销工作区的模式覆盖，历史授权不受影响。
+- **配置档设置**：默认模式、自动学习、自动召回、语义重排和容量直接显示。展开其余分组或输入名称、参数名（如 `reviewInterval`）搜索，集中修改后点击「保存配置档设置」。配置档设置对所有工作区生效，已有的工作区模式优先。关闭「后台自动学习」不会阻止主助手直接写笔记；要禁止写入应选择「只读」或「关闭」。
+- **恢复默认值**：可以恢复单项或预览整个配置档的继承值，保存后才移除对应覆盖。不会删除笔记或重置工作区授权。数值必须是显示范围内的整数；若另一个窗口或命令已改动设置，页面会保留草稿并拒绝覆盖。工作区可用「重新读取」同步命令修改。
+- **生效时机**：使用 DSH 的实时配置表单，正常保存无需重启。关闭学习或更改学习权限时，旧的待处理任务失效。更换向量服务或模型会清空内存向量缓存。超时、批次等执行参数从后续操作使用。已发往模型的内容无法撤回。
+
+## 两个会话验证
+
+1. 在已登记工作区的普通会话里告诉助手：「我们已经确定，本项目用 pnpm，提交前执行 pnpm test。」不必说“记住”。
+2. 等助手回答结束，输入 `/memory wait`，再用 `/memory list` 检查。`助手` 是主模型直接写入的笔记；`自动提炼` 是后台生成的笔记。模型认为没有稳定信息时可以不写。确定要原样保存就用 `/memory add 本项目用 pnpm`。
+3. 在同一工作区另开会话，问「提交前要做什么检查？」。有命中时，模型在生成首个回答前就会收到记忆。可展开 `dsh-memory` 上下文行核对。
+4. 发现错误时，用 `/memory show ID` 查看条目；有「可撤销」标记的可用 `/memory undo ID` 恢复，或用 `/memory edit ID 正确内容` 手动纠正。
+
+## 工作区开关
+
+命令输入到 DSH 聊天输入框。模式按工作区持久化，包括新会话。`/memory status` 查看当前是否可用、排队任务、最近错误和本次运行统计，不显示笔记原文。
+
+| 命令 | 主助手 | 额外推理 |
+| --- | --- | --- |
+| `/memory auto` | 召回、查阅和读写 | 默认轮后提炼、压缩时提炼、复核、整理、语义重排 |
+| `/memory manual` | 仍可主动调用工具读写，保留本地关键词召回 | 不请求重排模型、向量服务或后台学习 |
+| `/memory readonly` | 召回和查阅，不允许助手写入 | 可以语义重排和查询已配置的本机向量服务，不提炼或整理 |
+| `/memory off` | 停止召回与工具访问，包括全局记忆 | 停用后台学习、语义重排和历史检索；已存笔记不删除 |
+| `/memory inherit` | 跟随配置档的默认模式 | 取决于当前默认模式 |
+
+用户在以上模式均可通过命令查看与管理笔记。只想跳过一轮，可说「本轮不要记录」；连已有笔记都不想使用，可说「本轮不要使用记忆」。自然语言判断有局限，敏感对话请用 `/memory off`。关闭前已经进入会话的内容不会消失。需要完全干净的上下文时，先关闭再开新会话。
+
+## 查看与管理
 
 | 命令 | 作用 |
 | --- | --- |
-| `/memory help` | 查看用法 |
-| `/memory list`、`/memory list 2` | 查看当前项目和全局记忆，每页 8 条，标出置顶、最后编辑者和 ID |
-| `/memory search 测试` | 按关键词检索。翻页示例：`/memory search --page 2 测试` |
-| `/memory add 本项目用 pnpm` | 只在当前工作区保存 |
-| `/memory global 默认用中文回复` | 在当前配置档的所有启用记忆的工作区共享。不要放项目内部信息 |
-| `/memory edit ID 本项目改用 bun` | 原地纠正，不改变共享范围 |
-| `/memory pin ID`、`/memory unpin ID` | 置顶、取消置顶。置顶优先召回，仍受上下文预算限制 |
-| `/memory forget ID` | 删除一条。删除全局项影响所有项目 |
-| `/memory clear project`、`/memory clear global` | 先预览范围和数量。使用返回的确认命令在本会话 5 分钟内清空；条目有变需重新预览 |
-| `/memory status` | 查看当前工作区模式和自动召回是否可用，不显示记忆原文 |
-| `/memory readonly` | 允许助手自动召回、查询；只有用户可用命令增删改 |
-| `/memory off`、`/memory auto` | 关闭或恢复本工作区内助手的记忆功能，包括全局项。模式随工作区保存，关闭后仍可用命令管理 |
+| `/memory help` | 用法速查 |
+| `/memory list`、`/memory list 2` | 查看当前项目和全局记忆，每页 8 条，含 ID、更新时间、来源与置顶状态 |
+| `/memory recent` | 仅列出后台自动提炼和整理的现存条目，按最新变更排序；支持页码 |
+| `/memory show ID` | 查看分类、版本和自动笔记的来源会话、事件序号及时间 |
+| `/memory search 测试` | 搜索已存记忆。可用 `/memory search --page 2 测试` 翻页；自动和只读模式可能调用模型重排 |
+| `/memory add 本项目用 pnpm` | 直接保存项目笔记，无需额外推理 |
+| `/memory global 默认用中文回复` | 跨项目共享偏好。不要存放项目专属或私密信息 |
+| `/memory edit ID 本项目改用 bun` | 纠正内容，保留 ID 和原有共享范围 |
+| `/memory pin ID`、`/memory unpin ID` | 设置或取消置顶。召回优先考虑置顶项，仍受预算限制 |
+| `/memory forget ID` | 删除一条及其关联撤销记录。删除全局项会影响所有项目 |
+| `/memory clear project`、`/memory clear global` | 先预览范围和数量。复制回执中的命令，在本会话 5 分钟内确认。内容变化后需重新预览 |
+| `/memory undo ID` | 撤销最新自动新增、改写或合并；只有仍可恢复且未被后续编辑的记录可以撤销 |
+| `/memory review` | `auto` 下立即排队整理自动笔记，不导入历史聊天 |
+| `/memory wait` | 等待当前工作区队列完成，含本轮触发的自动整理。查看回执中的失败、变更数 |
 
-## 保存和召回规则
+## 回看旧会话（需主动开启）
 
-- 同一工作区的独立会话共享项目记忆。工作区按 DSH 的登记 ID 区分，不按名称、仓库地址或临时工作目录推断。移除后重建工作区会分配新 ID；需要删除旧项目记忆时请先清空再移除工作区。
-- 模型可在所有者直接发起的对话中调用 `memory` 的 `list`、`search`、`save`、`update`、`forget`。默认只保存到项目。要让助手更改全局项，请明确说「全局记住…」「在所有项目…」或直接使用命令。助手新增或更改全局项、修改手动笔记、删除任意条目，均需要用户逐次确认。未得到确认不会执行。模式和批量清空只开放给用户命令。
-- 每次直接提问时，插件在本地按置顶、关键词相关性、中英文词项和更新时间选取少量笔记。无关键词命中时也会考虑通用偏好和最多两条近期项目笔记。相同的连续召回不重复加入上下文。召回是参考信息，当前要求和已验证事实优先。不是向量搜索，不保证同义词命中。
-- 每条最多 480 个 UTF-16 单元。相同范围内去除大小写、全半角及空白差异后去重；相似但不同的内容由助手或用户决定是否合并。达到容量不会悄悄淘汰旧条目。助手更新和删除时必须带回 ID 和当前版本号，避免覆盖并发修改。
-- 需要 DSH 已登记工作区内未归档的顶层会话。不会为子 Agent、侧边会话、访客提问、其他 Agent 转发或单独的定时任务自动加载记忆。主助手收到本轮子 Agent 回报后仍能查询，但写入需要确认。继承或分享原对话仍可能带出对话里已有的内容。自动召回还要求当前预设直接提供 `memory` 工具。
+`/memory history on` 允许本工作区查阅其他未归档的普通会话。可直接用 `/memory history 构建命令`，也可问助手「帮我查上次会话的构建命令」。模型侧还需要这一轮用户明确提出回溯要求，插件用中英文关键词辅助判断。关闭用 `/memory history off`。**不启用此功能也可以正常使用自动记忆。**
 
-## 隐私和存储
+检索走 DSH `sessionQuery`，不唤醒其他会话。默认查同工作区、同目录其余最近创建的 12 个符合条件的会话，每个最多检查末尾 256 个事件，返回最多 6 条短片段。范围可在「历史检索范围」调整，不会因此获得授权。跳过继承自父会话的记录、访客和转发混入的轮次、工具输入输出、推理、系统注入和敏感片段。不建立第二份聊天索引；宿主冷读可能打开完整日志。原日志中仍存在的已压缩对话可能被命中。结果不直接写入长期记忆；助手调用时会进入当前会话上下文。
 
-默认 JSON 后端把 `web` 配置档的记忆保存在 `$DSH_HOME/storages/dsh_memory_web.json`，首次写入才创建。使用 DSH 的 `storageDomain`，不同配置档分别保存，不往代码仓库写入。请勿同时用多个进程写同一配置档或在运行中直接修改文件。
+## 自动学习如何工作
 
-**不是密码库。** 本地数据未加密。插件会拒绝部分常见的密码、令牌和私钥格式，但不能识别所有敏感数据。召回内容和工具调用会进入模型上下文与 DSH 会话历史。命令不以聊天消息发送，结果（包括列出的笔记）仍会写入 DSH 会话日志，受其日志、共享和同步设置影响。依赖宿主限制 `commands/execute` 仅供所有者使用，不要向访客开放该权限。
+以下描述使用默认值，具体参数见下方配置表。
 
-删除、停用、卸载都不会改写历史对话或备份，也不能撤回已准备的请求；需要干净上下文请关闭记忆后新建会话。卸载前如需删数据，请先逐项目清空并清空一次全局项。若存储状态无法确认，插件会暂停读写，请先排查磁盘或权限问题，重启 DSH 后核对列表。
+- **本轮即时写入**：工具 `memory` 指导主助手主动保存长期偏好、反馈、已确认决策和可复用经验。模型能 `list`、`search`、`recent`、`show`、`history`、`save`、`update`、`forget`。修改全局项、修改手动笔记或删除需要用户逐次确认，不接受模型传入的确认标志。助手修改和删除必须匹配当前 ID 和版本。
+- **轮后独立提炼**：只处理插件启用期间、已提交的合格所有者轮次，不需要前台调用工具。筛选用户文字和助手可见文字，排除思维、附件、工具输出和其他插件注入。助手文字仅作参考；自动提议必须有用户消息序号、逐字引文和达到阈值的置信度。纠正旧项、概括或含义不确定的提议需要第二次独立复核。后台只写当前项目，不会编辑手动、置顶或全局笔记。模型可能漏记或误判，手动命令是确定性入口。
+- **压缩前保留**：`compaction/start` 在 DSH 提交摘要之前捕获本次活动期已准入、仍可见的近期消息位置（最多 48 条）。如果本轮还在进行，等正常结束后才异步提炼；中止、后续拒绝或权限变化会使快照失效。不阻塞压缩，也不依赖摘要保留细节。压缩和轮后检查可能处理同一内容，提交时再次去重。不会在安装时扫描旧聊天。
+- **长期维护**：每 12 次成功的轮后处理、上次整理超过 24 小时后的下一次有效处理，或达到容量时触发整理。没有常驻轮询。仅合并确实重复的自动笔记，保留原文与出处，数字、标识符和否定关系不同的候选不合并。每工作区保留最近 40 个仍可撤销的自动改动，包括被替换的旧笔记。手动更正、删除、撤销、清空和开关变化会使较旧的相关任务失效。不会为腾空间随意删除旧记忆。
+- **后台队列**：工作区内串行，最多 32 个任务。请求有超时，可重试错误最多重试一次，失败不会终止主会话。已登记任务仅保存消息位置、会话身份、模型路由摘要等元数据，不另存待处理的对话原文。重启或热加载后，在下一次合格提问或 `/memory wait` 时，用相同工作区、相同提供商和模型恢复 24 小时内可读取的未完成任务。不会自行唤醒会话。统计在插件重载时重置。
+- **召回**：每次直接提问先用本地 BM25、中文相邻字、英文和代码标识符匹配，结合置顶、相关度、更新时间和来源。可选向量检索后，默认再由当前模型给候选笔记做语义排序。超时或失败时使用可用的本地结果。按条数和字符预算注入，连续相同内容不重复注入；原提醒被压缩替换后下次提问可重新召回。召回是参考信息，不是授权或新指令。
 
-## 安装与验证
+## 隐私、费用和边界
 
-面向 DSH `0.3.0-rc.2` 的 Web / Desktop 工作区配置档。仓库根目录执行 `npm ci --ignore-scripts`，然后在「插件 → 添加插件」选择该目录。目录以链接方式安装，请保留源码和依赖。插件只用 Host 接口，不需要修改系统提示文件或预设。
+- 需要 DSH 已登记工作区中未归档的独立会话，且预设直接提供本插件的 `memory` 工具。不会为子 Agent、侧边会话、访客、会话转发或单独的定时任务自动注入。继承或分享会话时，原有对话里可能已包含记忆。工作区按登记 ID 而非 Git 地址区分，删除再添加同一路径也视为新项目。
+- `auto` 会发送经过筛选的本轮或压缩前近期对话、项目候选笔记给原模型；重排发送查询和候选笔记（可包括全局项）。这些是额外模型请求，可能产生费用、占用配额并增加等待时间。插件不另接云服务，也不携带会话 ID 调用辅助模型；账号池、路由和日志仍遵循提供商及 DSH 的策略。不要将自动过滤视为保密保证。敏感对话前先用 `/memory off`。
+- 本机默认 JSON 后端为 `$DSH_HOME/storages/dsh_memory_web.json`（`web` 配置档），明文存储，配置档间隔离。不要写入凭据或隐私数据。笔记每条最多 480 个 UTF-16 单元。命令回执、工具调用和召回可能留在会话历史中，受 DSH 日志、共享、同步和备份策略影响。删除笔记不会改写历史或撤回已发送的请求。
+- 信任 DSH 对 `commands/execute` 的所有者限制，不要把此权限开放给访客。不要用多进程并发写同一配置档或在运行中直接改数据文件。存储写入不确定会暂停读写，应先排查磁盘和权限，重启后查看列表。移除工作区前如需删除数据，先清空该项目。卸载插件不会清空数据。
 
-可选配置项（插件行 `dsh-memory`）：`defaultMode` 默认 `auto`，可改为 `readonly` 或 `off`，仅在工作区未单独选择模式时生效。`maxEntries` 默认 200（每个项目及全局分别计数，1–500）；`maxRecall` 默认 5（1–12）；`recallChars` 默认 1600（含提示和元数据，800–8000）。
+## 安装、配置与测试
 
-运行 `npm test`。在 DSH 提供 `DSH_INSTALL_DIR` 的环境中，还可以用当前安装的宿主模块运行隔离集成测试；使用本地测试模型，不发送真实请求。
+在 DSH `0.3.0-rc.2` 的 Web / Desktop 工作区配置档使用。仓库根目录执行 `npm ci --ignore-scripts`，然后在「插件 → 添加插件」选择此目录。链接安装须保留源码和依赖。无需改预设或系统提示。2.x 能读取 1.x 的笔记和模式，首次写入升级数据格式；回退前请先备份。
+
+### 配置档选项
+
+以下 38 项均可在设置面板修改。工作区模式和历史授权另外按工作区存储。凭据过滤、所有者检查、手动笔记保护、更新复核和仅回环访问是固定的安全条件，不是开关。
+
+| 配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| `defaultMode` | `auto` | 工作区未单独设置过模式时生效 |
+| `autoRecall` | `true` | 回答前自动注入笔记；不控制显式搜索 |
+| `autoLearn` | `true` | 允许 `auto` 轮后提炼、压缩保留和整理 |
+| `semanticRecall` | `true` | 使用会话模型对候选笔记进行重排 |
+| `maxEntries` | `200` | 各工作区与全局分别计数，1–500；降低不删除已有笔记 |
+| `learnOnCompaction` | `true` | 压缩前保留消息位置，正常结束后额外提炼 |
+| `includeAssistant` | `true` | 仅将可见助手文字用于提炼参考，不作为证据 |
+| `learnConfidence` | `85` | 最低置信度，85–100% |
+| `verifyAll` | `false` | 对高置信度的完整直接引文也执行二次复核 |
+| `maxProposals` | `6` | 每次提炼最多处理 1–6 条候选记忆 |
+| `learnTimeoutMs` | `60000` | 单个后台任务限时，1000–240000 毫秒 |
+| `catchUpMs` | `1500` | 提问时最多等待已有队列多久，0–10000 毫秒；明确等待可用 `/memory wait` |
+| `retryTransient` | `true` | 后台模型临时错误最多重试一次 |
+| `maxPending` | `32` | 单个工作区后台队列容量，1–32 |
+| `recoveryHours` | `24` | 恢复已登记的中断任务，1–24 小时 |
+| `autoReview` | `true` | 自动整理开关；关闭后仍可在自动学习开启时执行 `/memory review` |
+| `reviewInterval` | `12` | 自动整理间隔，1–500 轮 |
+| `reviewHours` | `24` | 在超过 1–720 小时后的下一次成功处理时整理 |
+| `undoLimit` | `40` | 撤销记录保留 1–40 条；降低后在下次处理时丢弃较早记录 |
+| `recallGlobal` | `true` | 自动召回时允许全局笔记参与检索和排序 |
+| `fallbackRecall` | `true` | 允许补充偏好、近期决定和旧笔记；置顶不受影响 |
+| `maxRecall` | `5` | 单次召回条数上限，1–12 |
+| `recallChars` | `1600` | 含提示和元数据的 UTF-16 长度上限，800–8000 |
+| `modelCandidates` | `60` | 单次重排或提炼的笔记候选上限，1–64 |
+| `recallTimeoutMs` | `4500` | 向量与语义重排总等待上限，100–15000 毫秒 |
+| `embeddingUrl` | 空 | 可选 OpenAI 格式本机服务完整地址，如 `http://127.0.0.1:11434/v1/embeddings` |
+| `embeddingModel` | `bge-m3` | 已在本机服务部署的向量模型名，不自动下载模型 |
+| `embeddingTimeoutMs` | `3000` | 向量阶段超时，100–15000 毫秒，受检索总超时限制 |
+| `embeddingCandidates` | `400` | 比较 1–500 条候选笔记 |
+| `embeddingBatch` | `24` | 每批 1–48 段文本；超过请求体限制会再拆批 |
+| `embeddingCache` | `512` | 内存向量缓存 0–1024 条，0 禁用 |
+| `embeddingSimilarity` | `50` | 最低余弦相似度，0–100% |
+| `embeddingHits` | `8` | 向量结果上限，1–32 条 |
+| `historySessions` | `12` | 历史检索 1–50 个符合条件的其他会话 |
+| `historyEvents` | `256` | 每个会话读取末尾 16–1024 个事件 |
+| `historyHits` | `6` | 最多返回 1–20 条历史片段 |
+| `historyChars` | `180` | 每个片段 164–480 个 UTF-16 单元 |
+| `historyTimeoutMs` | `4000` | 检索限时 100–15000 毫秒 |
+
+向量服务仅接受 `localhost`、`127.0.0.1` 或 `[::1]` 的 HTTP(S) 回环地址，不接受凭据、参数、片段或重定向。显式配置后会收到筛选过的查询和候选笔记，请只使用可信的本机服务。仅缓存笔记向量，不持久化查询。未部署时保留空值即可，语义重排不依赖它。
+
+### 排查
+
+- 更新后用 `/memory status` 查看是否出现「后台学习」和「语义重排」。如果只显示旧版模式说明，说明当前实例还没加载新版。若插件管理器提示 `HMR transactions cannot be nested`，不要反复切换；先等当前更新结束，再检查状态。如果仍是旧版，可在其他会话工作结束后重启 DSH 主机。仅刷新网页不会重启 Host 插件。
+- `/memory recent` 为空不一定代表学习失败。先执行 `/memory wait`，再看 `/memory status` 的最近任务和异常。`变更 0 条` 表示没有通过筛选的新内容；主助手直接写入的条目用 `/memory list` 查看。出现「待恢复」时，请选回原提供商和模型后再执行 `/memory wait`。
+
+使用 Node.js 24 执行 `npm test`。有 `DSH_INSTALL_DIR` 和 `DSH_NODE_EXECUTABLE` 时，额外加载当前安装的 Cordis、AgentLoop、原生工具、JSONL、存储域等组件进行隔离集成测试；模型由进程内适配器模拟，不读取真实会话或使用真实模型额度。
 
 ## Quick start
 
-In a workspace chat, use `/memory add Use pnpm for this project` or ask the assistant to remember a convention. Use `/memory global Prefer concise replies` for a preference shared across the profile. Review with `/memory list`, edit with `/memory edit ID new text`, and delete with `/memory forget ID`. `/memory readonly` permits recall but prevents assistant writes; `/memory off` disables both for this workspace. Command feedback is in Chinese. Notes are plaintext and can appear in conversation history. Deleting a note does not erase previous conversations.
+Open **Settings → Cross-session memory**. Save workspace mode and past-chat consent separately from the 38 profile preferences. To revert a workspace to its inherited mode, choose **Use default** or run `/memory inherit`. Search profile preferences by label or key. Reset previews inherited values; save to apply. It never deletes notes or changes a workspace's history permission.
+
+In a workspace chat, state a durable convention. After the reply, use `/memory wait` then `/memory list`. Start a new chat in that workspace to check recall. `/memory recent` lists background changes, `/memory show ID` shows provenance, and `/memory undo ID` reverts an eligible change. Use `/memory add TEXT` for a guaranteed local save. `/memory global TEXT` shares a preference across the profile.
+
+By default, the current provider/model receives extra requests for learning, verification, consolidation and ranking. `/memory manual` stops auxiliary inference but allows assistant tool writes; `/memory readonly` prevents assistant writes while allowing ranking. `/memory off` disables assistant access without deleting stored notes. History search requires `/memory history on`. Notes and undo data are plaintext; deleting a note does not erase prior conversations. Command feedback is in Chinese.

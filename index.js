@@ -1,45 +1,35 @@
-import { createHash, randomUUID } from 'node:crypto'
-import schema from '@deepseek-ai/schemastery'
+import { randomUUID } from 'node:crypto'
+import { Config, snapshot as configSnapshot } from './lib/config.js'
 import { z } from 'zod'
 import { memoryCommand } from './lib/command.js'
-import { domainSpec, Memory, MemoryError, MODES } from './lib/memory.js'
+import { domainSpec, Memory, MemoryError } from './lib/memory.js'
 import { memoryTool } from './lib/tool.js'
+import { digest, excerpt, isExternal, prompt, registerCapture } from './lib/capture.js'
+import { searchHistory } from './lib/history.js'
+import { Learner } from './lib/learning.js'
+import { registerWorkspaceSettings } from './lib/workspace-settings.js'
+import { declinesRecall, optsOut, safeExcerpt, safeNote } from './lib/safety.js'
 
 export const name = 'dsh-memory'
-export const inject = ['profileContext', 'agents', 'commands', 'sessionProjections', 'storageDomain', 'tools', 'workspaceRegistry']
-export const Config = schema.object({
-  defaultMode: schema.union(MODES).default('auto').description('新工作区默认模式：auto 读写，readonly 只读，off 关闭。'),
-  maxEntries: schema.natural().min(1).max(500).default(200).description('每个工作区及全局各自的记忆条数上限。'),
-  maxRecall: schema.natural().min(1).max(12).default(5).description('单次自动召回的最大条数。'),
-  recallChars: schema.natural().min(800).max(8000).default(1600).description('单次召回的最大 UTF-16 长度（含提示和元数据）。'),
-})
+export const inject = ['profileContext', 'agents', 'commands', 'llm', 'sessionProjections', 'storageDomain', 'tools', 'workspaceRegistry']
+export { Config }
 
-function isExternal({ source }) {
-  return (source.principal != null && source.principal.kind !== 'owner')
-    || ['agent-message', 'team-message', 'user-question-reply'].includes(source.kind)
-}
-
-function prompt(message) {
-  return message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-}
-
-function digest(text) {
-  return createHash('sha256').update(text).digest('hex')
-}
+const historyRequest = /(?:之前|上次|以前|先前|前面|历史|过往|过去|刚才|另一个).{0,12}(?:对话|聊天|会话|说过|讨论|聊过|你说|提到)|(?:查|搜|回顾|找|回忆).{0,8}(?:会话|聊天记录|对话记录)|\b(?:previous|last|past|old|earlier|prior) (?:sessions?|chats?|conversations?|discussions?)\b|\bchat history\b/iu
 
 // Do not cache transcripts or mark a proposed reminder as read. The host folds only
 // committed events, including on resume, after a failed step and after compaction.
 const projection = {
-  key: 'dshMemory', stateVersion: 3,
+  key: 'dshMemory', stateVersion: 6,
   stateSchema: z.object({
     turn: z.int().nullable(), owner: z.boolean(), blocked: z.boolean(),
     children: z.array(z.string()), delegated: z.boolean(),
+    privateTurn: z.boolean(), noRecall: z.boolean(), history: z.boolean(),
     last: z.string().nullable(), lastSeq: z.int().nullable(),
   }),
-  init: () => ({ turn: null, owner: false, blocked: false, children: [], delegated: false, last: null, lastSeq: null }),
+  init: () => ({ turn: null, owner: false, blocked: false, children: [], delegated: false, privateTurn: false, noRecall: false, history: false, last: null, lastSeq: null }),
   apply(state, event) {
     if (event.type === 'turn/start' || event.type === 'turn/end') {
-      return { ...state, turn: event.type === 'turn/start' ? event.seq : null, owner: false, blocked: false, children: [], delegated: false }
+      return { ...state, turn: event.type === 'turn/start' ? event.seq : null, owner: false, blocked: false, children: [], delegated: false, privateTurn: false, noRecall: false, history: false }
     }
     if (event.type === 'subagent/catalog' && state.owner && event.data.mode === 'continuable'
       && typeof event.data.childId === 'string') {
@@ -62,7 +52,9 @@ const projection = {
     }
     if (isExternal(message)) return { ...state, blocked: true }
     if (message.source.kind !== 'user') return state
-    return { ...state, owner: true }
+    const text = prompt(message)
+    const history = historyRequest.test(text) && !/(?:不要|别|禁止|无需|不许|勿).{0,20}(?:查|搜|访问|历史|会话)|\b(?:don['’]?t|do not|never)\b/iu.test(text)
+    return { ...state, owner: true, privateTurn: state.privateTurn || !excerpt(message), noRecall: state.noRecall || declinesRecall(text), history }
   },
 }
 
@@ -117,19 +109,43 @@ async function confirmChange(ctx, agent, signal, { scope, action, before, after 
 }
 
 export async function apply(ctx, config = {}) {
+  const options = configSnapshot(config)
+  ctx.inject?.(['settings'], child => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
   const domain = await ctx.storageDomain.open(domainSpec(ctx.profileContext.name))
   const lifetime = new AbortController()
-  ctx.effect(() => () => {
+  let learner
+  const memory = new Memory(domain, options, workspace => learner.invalidate(workspace))
+  ctx.effect(() => async () => {
     lifetime.abort()
-    return domain.close()
+    try { await learner?.close(); await memory.drain() } finally { await domain.close() }
   })
-  const memory = new Memory(domain, Config(config))
+  const declined = new WeakMap()
+  const admitted = new WeakMap()
   const state = await ctx.sessionProjections.register(projection)
+  learner = new Learner(ctx, memory, options, lifetime.signal,
+    (workspace, agent) => !lifetime.signal.aborted && workspace === workspaceOf(ctx, agent) && canRecall(agent))
+  const admission = new Set(['autoLearn', 'defaultMode', 'learnOnCompaction', 'includeAssistant', 'autoReview', 'verifyAll', 'learnConfidence'])
+  let historyScope = new AbortController()
+  ctx.on('loader/volatile-update', () => {
+    const next = configSnapshot(config)
+    const changed = Object.keys(next).filter(key => options[key] !== next[key])
+    Object.assign(options, next)
+    learner.refresh(changed)
+    if (changed.some(key => key.startsWith('history') || key === 'defaultMode')) {
+      historyScope.abort()
+      historyScope = new AbortController()
+    }
+    if (changed.some(key => admission.has(key))) {
+      memory.policyChanged().catch(() => ctx.logger.warn('dsh-memory: unable to invalidate previous learning jobs'))
+    }
+  })
 
   async function run(agent, input, signal, human) {
     const workspace = workspaceOf(ctx, agent)
     if (!workspace) throw new MemoryError('请在已登记工作区中使用未归档的独立会话。')
-    const start = state.stateOf(agent.session).turn
+    const start = human ? null : state.stateOf(agent.session).turn
     const check = () => {
       signal.throwIfAborted()
       lifetime.signal.throwIfAborted()
@@ -143,12 +159,79 @@ export async function apply(ctx, config = {}) {
       if (start == null || current.turn !== start || !current.owner) {
         throw new MemoryError('记忆工具仅在工作区所有者直接发起的轮次可用。')
       }
+      if (current.noRecall) throw new MemoryError('本轮用户已要求不使用记忆。')
+      if (declined.get(agent) === start && ['save', 'update', 'forget'].includes(input?.action)) {
+        throw new MemoryError('用户未确认更改，本轮不再写入记忆。')
+      }
+      if (input?.action === 'save' || input?.action === 'update') {
+        const fence = admitted.get(agent)
+        if (!fence || fence.turn !== start || fence.workspace !== workspace || fence.generation !== memory.generation(workspace)) {
+          throw new MemoryError('本轮记忆设置或内容已变化，旧上下文不能写回，确认已失效。请在下一轮重试。')
+        }
+      }
+      if ((input?.action === 'save' || input?.action === 'update') && (current.privateTurn
+        || (input.text !== undefined && !safeNote(input.text)))) {
+        throw new MemoryError('本轮要求不记忆或内容可能敏感，未保存。')
+      }
+      if (input?.action === 'history' && (!current.history || current.delegated || current.privateTurn)) {
+        throw new MemoryError('仅在用户明确要求检索此前会话时可用。请用户直接用 /memory history 关键词。')
+      }
       return current.delegated
     }
-    return memory.run(workspace, input, {
-      human, check, agent,
-      approve: change => confirmChange(ctx, agent, AbortSignal.any([signal, lifetime.signal]), change),
+    if (human && ['wait', 'review'].includes(input.action)) {
+      check()
+      const route = agent.model?.current()
+      learner.recover(workspace, agent, route)
+      if (input.action === 'review') {
+        if (!learner.enqueue(workspace, agent, route, 'review')) {
+          throw new MemoryError('无法排队整理。请检查 /memory status，需使用 auto 模式、可用模型和记忆工具。')
+        }
+        return { status: 'queued' }
+      }
+      await learner.wait(workspace, signal)
+      check()
+      return { status: 'idle', mode: memory.mode(workspace), background: learner.status(workspace) }
+    }
+    if (input?.action === 'history') {
+      check()
+      const generation = memory.generation(workspace)
+      const permitted = () => {
+        check()
+        return memory.mode(workspace) !== 'off' && memory.historyEnabled(workspace) && memory.generation(workspace) === generation
+      }
+      if (!permitted()) throw new MemoryError('过往会话检索尚未开启。用户可用 /memory history on 显式开启，记忆模式不能为 off。')
+      if (!z.strictObject({ action: z.literal('history'), query: z.string().trim().min(1).max(160) }).safeParse(input).success) {
+        throw new MemoryError('请提供 1–160 字符的历史检索关键词。')
+      }
+      const hits = await searchHistory(ctx, workspace, agent, input.query,
+        AbortSignal.any([signal, lifetime.signal, historyScope.signal]), permitted, options)
+      if (!permitted()) throw new MemoryError('检索权限已更改。')
+      return { status: 'history', hits }
+    }
+    let semanticIds
+    if (input?.action === 'search' && typeof input.query === 'string' && input.query.length <= 480) {
+      check()
+      if (human || !state.stateOf(agent.session).privateTurn) {
+        semanticIds = await learner.semantic(workspace, agent, input.query, agent.model?.current(), signal, input.scope)
+      }
+    }
+    const result = await memory.run(workspace, input, {
+      human, check, agent, semanticIds,
+      approve: async change => {
+        let accepted = false
+        try {
+          accepted = await confirmChange(ctx, agent, AbortSignal.any([signal, lifetime.signal]), change)
+          return accepted
+        } finally {
+          if (!accepted && state.stateOf(agent.session).turn === start) {
+            declined.set(agent, start)
+            denyCapture?.(agent.session)
+          }
+        }
+      },
     })
+    if (result.status === 'mode') result.background = learner.status(workspace)
+    return result
   }
 
   const writable = memoryTool(run, false)
@@ -184,8 +267,10 @@ export async function apply(ctx, config = {}) {
     },
   })
   ctx.commands.register(memoryCommand(run, canRecall))
+  registerWorkspaceSettings(ctx, memory, lifetime.signal)
+  const denyCapture = registerCapture(ctx, learner, memory, workspaceOf, canRecall)
 
-  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, signal, modelSelection }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter' || signal.aborted || lifetime.signal.aborted) return decision
     const incoming = decision.messages.filter(message => message.source.kind === 'user')
@@ -195,8 +280,20 @@ export async function apply(ctx, config = {}) {
       if (!workspace) return decision
       const current = state.stateOf(agent.session)
       if (current.blocked) return decision
-      const query = incoming.map(prompt).join('\n').slice(0, 4096)
-      const snapshot = await memory.recall(workspace, query, () => canRecall(agent))
+      if (admitted.get(agent)?.turn !== current.turn) {
+        admitted.set(agent, { turn: current.turn, workspace, generation: memory.generation(workspace) })
+      }
+      const raw = incoming.map(prompt).join('\n')
+      if (current.noRecall || declinesRecall(raw)) return decision
+      const query = incoming.every(excerpt) ? safeExcerpt(raw).slice(0, 4096).toWellFormed() : ''
+      const route = modelSelection ?? agent.model?.current()
+      let ids = []
+      if (query && !current.privateTurn && !optsOut(raw)) {
+        learner.recover(workspace, agent, route)
+        if (options.autoRecall && memory.mode(workspace) === 'auto' && canRecall(agent)) await learner.catchUp(workspace, signal)
+        if (options.autoRecall) ids = await learner.semantic(workspace, agent, query, route, signal, options.recallGlobal ? undefined : 'project')
+      }
+      const snapshot = await memory.recall(workspace, query, () => canRecall(agent), ids)
       if (signal.aborted || lifetime.signal.aborted || workspace !== workspaceOf(ctx, agent)) return decision
       const message = reminder(snapshot, current.last)
       if (message) return { ...decision, messages: [...decision.messages, message] }

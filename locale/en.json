@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Cross-session memory",
-    "description": "Say “Remember this project uses pnpm” or use /memory add in a workspace chat. Use /memory list to review, /memory help to manage, or /memory off to disable for this project. The current assistant chooses durable notes to save and asks before changing global preferences. Notes are local plaintext; recalled content goes to the current model and session history. No separate model requests. Disabling retains data; deleting notes does not erase prior chats."
+    "description": "Use Settings → Cross-session memory to adjust workspace modes, learning, recall, consolidation and local embeddings. Automatic learning is on by default. Extraction and ranking send filtered messages or candidate notes to the current model and incur extra usage. Past-chat search requires workspace consent. Use /memory status, /memory recent and /memory undo ID. Local notes are plaintext. Disabling keeps them and deletion does not erase past chats."
   }
 }

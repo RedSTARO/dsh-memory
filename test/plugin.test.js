@@ -30,11 +30,11 @@ async function harness(options) {
       projection = unit
       return { stateOf: session => session.state }
     } },
-    on(event, callback) { assert.equal(event, 'agent/pre-step'); preStep = callback },
+    on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
     effect(start) { effects.push(start()) },
     logger: { warn: () => {} },
   }
-  await apply(ctx, Config(options ?? {}))
+  await apply(ctx, Config({ autoLearn: false, semanticRecall: false, ...options }))
   assert.equal(command.name, 'memory')
   assert.equal(command.recordInput, false)
 
@@ -120,6 +120,8 @@ test('tool requires current committed direct user input; global writes additiona
   const answer = ctx.userQuestions
   ctx.userQuestions = undefined
   await a.turn(message('不要全局保存，只用 global.css'))
+  await assert.rejects(a.run(args), /要求不记忆/)
+  await a.turn(message('请全局记住偏好'))
   await assert.rejects(a.run(args), /无法取得用户确认/)
   ctx.userQuestions = answer
   await a.turn(message('请全局记住偏好'))
@@ -130,6 +132,7 @@ test('tool requires current committed direct user input; global writes additiona
   ctx.userQuestions = { ask: async ({ questions: [q] }) => ({ answers: [{ id: q.id, selected: [] }] }) }
   await assert.rejects(a.run({ action: 'update', id: note.id, rev: 1, pinned: true }), /未确认/)
   await assert.rejects(a.run({ action: 'forget', id: note.id, rev: 1 }), /未确认/)
+  await assert.rejects(a.run({ action: 'save', text: 'fallback project write' }), /未确认/)
   a.commit('turn/end')
   await assert.rejects(a.run({ action: 'list' }), /所有者/)
   for (const source of [{ kind: 'user', principal: { kind: 'guest' } }, { kind: 'agent-message' }, { kind: 'schedule' }, { kind: 'retry' }]) {
@@ -190,9 +193,39 @@ test('manual entries stay protected after approval and a clear preview expires w
   const pinned = await b.run({ action: 'update', id: entry.id, rev: 1, pinned: true })
   assert.equal(pinned.entries[0].manual, true)
   assert.equal((await a.cmd(confirm)).kind, 'error')
+  await b.turn(message('edit preference'))
   ctx.userQuestions = undefined
   await assert.rejects(b.run({ action: 'update', id: entry.id, rev: 2, text: 'new' }), /无法取得用户确认/)
   assert.match((await a.cmd('list')).text, /preference/)
+})
+
+test('clearing an empty notebook cancels even a previously requested approval', async () => {
+  const { session, ctx } = await harness()
+  const a = session('owner')
+  await a.turn(message('保存全局约定'))
+  const ready = Promise.withResolvers(), answer = Promise.withResolvers()
+  ctx.userQuestions.ask = request => { ready.resolve(request); return answer.promise }
+  const saving = a.run({ action: 'save', text: 'old preference', scope: 'global' })
+  const { questions: [question] } = await ready.promise
+  const preview = (await a.cmd('clear global')).text
+  assert.match(preview, /共 0 条.*\n\/memory clear global confirm /)
+  assert.equal((await a.cmd(preview.split('/memory ').at(-1))).kind, 'success')
+  answer.resolve({ answers: [{ id: question.id, selected: [question.intent.approve] }] })
+  await assert.rejects(saving, /确认已失效/)
+  assert.equal((await a.run({ action: 'list' })).total, 0)
+})
+
+test('another session cannot restore cleared data from a turn that started before clear', async () => {
+  const { session } = await harness()
+  const owner = session('owner'), admin = session('admin')
+  await owner.turn(message('新偏好'))
+  const preview = await admin.cmd('clear project')
+  await admin.cmd(preview.text.split('/memory ').at(-1))
+  const args = { action: 'save', text: '旧上下文' }
+  await assert.rejects(owner.run(args), /不能写回/)
+  assert.equal((await owner.run({ action: 'list' })).total, 0)
+  await owner.turn(message('再次确认此偏好'))
+  assert.equal((await owner.run(args)).status, 'saved')
 })
 
 test('a shadowing or restricted tool cannot trigger automatic recall', async () => {
@@ -206,6 +239,45 @@ test('a shadowing or restricted tool cannot trigger automatic recall', async () 
   assert.equal(await a.turn(message('hello')), undefined)
   ctx.tools.get = () => ({ origin: own })
   assert.match(await a.turn(message('hello')), /hidden/)
+})
+
+test('workspace inheritance is visible and slash commands can return to profile settings', async () => {
+  const { session } = await harness({ defaultMode: 'manual', autoRecall: false })
+  const a = session('owner')
+  assert.match((await a.cmd('status')).text, /manual[\s\S]+自动召回已关闭[\s\S]+跟随默认/)
+  await a.cmd('off')
+  assert.equal(a.tool(), undefined)
+  assert.match((await a.cmd('inherit')).text, /manual[\s\S]+跟随默认/)
+  assert.ok(a.tool())
+})
+
+test('an opt-out blocks model writes; history needs both an explicit command and a direct user request', async () => {
+  const { session, ctx } = await harness()
+  const a = session('owner', 0, { id: 'owner', cwd: '/fixture' })
+  const [workspace] = ctx.workspaceRegistry.list()
+  workspace.path = '/fixture'
+  workspace.getSessionHeaders = () => [a.agent.session.header]
+  ctx.workspaceRegistry.get = () => workspace
+  ctx.sessionQuery = { observeSession: () => assert.fail('no peer sessions') }
+  const input = { action: 'history', query: '构建' }
+  await a.turn(message('这个回合不要记录'))
+  await assert.rejects(a.run({ action: 'save', text: '偏好使用 bun' }), /要求不记忆/)
+  await a.cmd('add private-note')
+  assert.equal(await a.turn(message('本轮请不要使用记忆或读取任何旧笔记。')), undefined)
+  await assert.rejects(a.run({ action: 'list' }), /不使用记忆/)
+  await a.turn(message('帮我查上次会话的构建约定'))
+  await assert.rejects(a.run(input), /尚未开启/)
+  assert.match((await a.cmd('history on')).text, /已开启/)
+  assert.deepEqual((await a.run(input)).hits, [])
+  await a.turn(message('hello'))
+  await assert.rejects(a.run(input), /明确要求/)
+  await a.cmd('off')
+  assert.equal((await a.cmd('history 构建')).kind, 'error')
+  await a.cmd('manual')
+  assert.equal((await a.cmd('history 构建')).kind, 'success')
+  assert.equal((await a.cmd('review')).kind, 'error')
+  await a.cmd('history off')
+  assert.equal((await a.cmd('history 构建')).kind, 'error')
 })
 
 test('hide tools and skip recall in ineligible sessions; discarded steps and tool continuations stay inert', async () => {
@@ -238,7 +310,7 @@ test('workspace modes apply to old tool handles, user commands stay available, n
   const old = b.tool()
   await a.cmd('add note')
   await a.cmd('readonly')
-  assert.deepEqual(b.tool().parameters.properties.action.enum, ['list', 'search'])
+  assert.deepEqual(b.tool().parameters.properties.action.enum, ['list', 'search', 'recent', 'show', 'history'])
   assert.equal(c.tool(), old)
   assert.match(await b.turn(message('hello')), /note/)
   await assert.rejects(old.execute({ action: 'save', text: 'no' }, { agent: b.agent, signal }), /只读/)
