@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, Config } from '../index.js'
+import { apply, Config, inject } from '../index.js'
 
 const message = (text, source = { kind: 'user' }) => ({ id: 'prompt', role: 'user', source, content: [{ type: 'text', text }] })
 const signal = new AbortController().signal
@@ -19,7 +19,7 @@ async function harness(options) {
       close: async () => { closed = true },
     }) },
     profileContext: { name: 'test' },
-    workspaceRegistry: { list: () => projects, archivedSessionIds: [] },
+    workspaceRegistry: { list: () => projects, get: id => projects.find(item => item.id === id), archivedSessionIds: [] },
     agents: { get: key => sessions.get(key), currentInitiator: () => ctx.initiator },
     commands: { register: definition => { command = definition } },
     tools: {
@@ -39,15 +39,15 @@ async function harness(options) {
   assert.equal(command.recordInput, false)
 
   function session(id, index = 0, header = {}) {
-    const agent = { id, status: 'running', session: { header, state: projection.init() } }
+    const agent = { id, status: 'running', session: { id, header: { id, ...header }, state: projection.init() } }
     projects[index]?.sessionIds.push(id)
     sessions.set(id, agent)
     let seq = 0
     function commit(type, data = {}, metadata = {}) {
-      const event = { seq: seq++, type, data, ...metadata }
+      const event = { seq: seq++, type, data, ...(type === 'user/message' && { surfaceOp: 'append' }), ...metadata }
       agent.session.state = projection.stateSchema.parse(projection.apply(agent.session.state, event))
     }
-    const step = (messages, extra) => preStep({ agent, signal }, async () => ({ kind: 'enter', messages, startsRequestSeries: true, ...extra }))
+    const step = (messages, extra) => preStep({ agent, signal, messages }, async () => ({ kind: 'enter', messages, startsRequestSeries: true, ...extra }))
     async function turn(...messages) {
       commit('turn/start')
       ctx.initiator = agent
@@ -153,7 +153,7 @@ test('owner can still read after a child reports back; relays, visitor replies a
   a.commit('user/message', message('result', relay))
   assert.equal((await a.run({ action: 'list' })).total, 0)
   await assert.rejects(a.run({ action: 'save', text: 'child input' }), /无法取得用户确认/)
-  a.commit('user/message', message('external', { ...relay, channel: 'peer' }))
+  a.commit('user/message', message('external', { ...relay, extraAttribution: 'another producer' }))
   await assert.rejects(a.run({ action: 'list' }), /外部转发/)
   await a.turn(message('new owner request'))
   a.commit('user/message', message('guest response', { kind: 'user-question-reply' }))
@@ -239,6 +239,48 @@ test('a shadowing or restricted tool cannot trigger automatic recall', async () 
   assert.equal(await a.turn(message('hello')), undefined)
   ctx.tools.get = () => ({ origin: own })
   assert.match(await a.turn(message('hello')), /hidden/)
+  const cyclic = { name: own.name }
+  cyclic.origin = cyclic
+  ctx.tools.get = () => cyclic
+  await assert.rejects(a.run({ action: 'list' }), /未直接提供/)
+  ctx.tools.get = () => { throw Error('unavailable') }
+  assert.match(await a.turn(message('hello')), /disregard/)
+  assert.equal(await a.turn(message('hello')), undefined)
+  assert.match((await a.cmd('list')).text, /hidden/)
+})
+
+test('owner commands and local recall need neither a model service nor a history provider', async () => {
+  assert.ok(!inject.includes('llm') && !inject.includes('sessionQuery'))
+  const { session, ctx, close } = await harness({ autoLearn: true, semanticRecall: true })
+  const a = session('owner'), b = session('reader')
+  await a.cmd('add local note')
+  assert.match(await b.turn(message('local')), /local note/)
+  assert.match((await b.cmd('status')).text, /后台学习已关闭/)
+  b.agent.model = { current: () => ({ provider: 'test', model: 'fixture' }) }
+  assert.equal((await b.cmd('review')).kind, 'error')
+  ctx.workspaceRegistry.list()[1].sessionIds.push(b.agent.id)
+  assert.equal(b.tool(), undefined)
+  assert.equal((await b.cmd('list')).kind, 'error')
+  await close()
+})
+
+test('a driver cannot promote untrusted context to a direct owner prompt during pre-step', async () => {
+  const { session } = await harness()
+  const a = session('owner')
+  await a.cmd('add local note')
+  for (const source of [
+    { kind: 'opaque', form: 'relay' }, { kind: 'webhook', form: 'notice' },
+    { kind: 'user', form: 'recall' }, { kind: 'user', principal: null },
+    { kind: 'runtime-context', form: 'relay' }, { kind: 'agent-message', form: 'relay' },
+  ]) {
+    const decision = await a.step([message('local', source)], { messages: [message('local')] })
+    assert.equal(decision.messages.length, 1)
+    assert.equal(await a.turn(message('local'), message('non-owner', source)), undefined)
+    await assert.rejects(a.run({ action: 'list' }), /外部转发/)
+  }
+  const changed = await a.step([message('original')], { messages: [message('local')] })
+  assert.equal(changed.messages.length, 1)
+  assert.match(await a.turn(message('local', { kind: 'user', rpcId: 'rpc', clientTimeZone: 'UTC' })), /local note/)
 })
 
 test('workspace inheritance is visible and slash commands can return to profile settings', async () => {

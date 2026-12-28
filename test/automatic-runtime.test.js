@@ -126,14 +126,18 @@ await runtimeTest(import.meta.filename, 'pressure compaction captures the pre-su
     assert.ok(events.find(e => e.type === 'compaction/end').seq < events.findLast(e => e.type === 'turn/end').seq)
     assert.ok(requests.some(r => r.purpose === 'compaction'))
     const final = foreground(requests).at(-1).messages
-    assert.match(JSON.stringify(final), /CHECKPOINT_ONLY/)
-    assert.doesNotMatch(JSON.stringify(final), /pnpm lint/)
+    const checkpoint = final.find(message => message.source.kind === 'compact-checkpoint')
+    assert.match(JSON.stringify(checkpoint), /CHECKPOINT_ONLY/)
+    // The newer default quotes the shadowed dialogue inside the checkpoint.
+    // It is not an original user event and must not appear as new evidence.
+    assert.doesNotMatch(JSON.stringify(final.filter(message => message !== checkpoint)), /pnpm lint/)
+    if (JSON.stringify(checkpoint).includes('pnpm lint')) assert.match(JSON.stringify(checkpoint), /<recent-messages>/)
     assert.equal(final.at(-1).content[0].text, 'TOOL_RESULT')
     const calls = extractions(requests)
     const snapshot = calls.find(call => call.trigger === 'compaction')
     assert.deepEqual(snapshot?.messages, [{ role: 'user', seq: owner.seq, text: lint }])
     assert.ok(calls.some(call => call.trigger === 'turn'))
-    assert.doesNotMatch(JSON.stringify(calls), /HOST_NOTICE|TOOL_RESULT|TOOL_ARGUMENT|NONPUBLIC_REASONING|DISABLED_|CHECKPOINT_ONLY/)
+    assert.doesNotMatch(JSON.stringify(calls), /HOST_NOTICE|TOOL_RESULT|TOOL_ARGUMENT|NONPUBLIC_REASONING|DISABLED_|CHECKPOINT_ONLY|recent-messages/)
     // The turn extractor never proposes lint; only the compaction snapshot can save it.
     assert.ok((await command(agent, 'recent')).includes(lint))
   }, { compaction: true })
@@ -173,7 +177,8 @@ await runtimeTest(import.meta.filename, 'manual keeps tools local; readonly, off
   })
 
 await runtimeTest(import.meta.filename, 'restart recovers admitted events; history is opt-in and workspace-scoped',
-  ['interrupt', 'recover'], async ({ phase, ctx, create, command, model, requests }) => {
+  ['interrupt', 'recover'], async ({ phase, ctx, create, command, model, requests, workspace }) => {
+    const registry = ctx.get('workspaceRegistry')
     const started = Promise.withResolvers()
     model(async function* (request) {
       if (request.purpose === extract && phase === 'interrupt') {
@@ -191,6 +196,10 @@ await runtimeTest(import.meta.filename, 'restart recovers admitted events; histo
       await turn(writer, '不要记住 pnpm OPT_OUT')
       await turn(writer, 'pnpm PRIVATE_INPUT fixture@example.invalid')
       await turn(writer, preference)
+      if (registry.environments) {
+        const events = await writer.session.readEvents()
+        assert.equal(events.find(event => event.type === 'environment/change')?.data.id, workspace.defaultEnvironmentId)
+      }
       // The durable reservation has reached the adapter. Unload mid-stream.
       await started.promise
       assert.equal(extractions(requests).length, 1)
@@ -203,15 +212,30 @@ await runtimeTest(import.meta.filename, 'restart recovers admitted events; histo
     assert.ok((await command(reader, 'recent')).includes(preference))
     assert.deepEqual(extractions(requests).flatMap(data => data.messages.map(m => m.text)), [preference, '收到。'])
     await command(reader, 'history pnpm', 'error')
-    const other = await ctx.get('workspaceRegistry').create(mkdtempSync(join(process.cwd(), 'other-')))
+    const alternate = mkdtempSync(join(process.cwd(), 'other-'))
+    const other = await registry.create(alternate)
+    if (registry.environments) {
+      await registry.environments.setResources(other.defaultEnvironmentId, [{ kind: 'dir', path: process.cwd() }])
+      assert.notEqual(other.id, workspace.id)
+    }
     const outsider = await create('outsider', other)
+    if (registry.environments) assert.equal(outsider.session.header.cwd, reader.session.header.cwd)
     await command(outsider, 'manual')
+    assert.match(await command(outsider, 'list'), /还没有记忆/)
     await turn(outsider, 'pnpm DIFFERENT_WORKSPACE')
     await command(reader, 'history on')
     const before = requests.length
     const history = await command(reader, 'history pnpm')
     assert.ok(history.includes(preference))
     assert.doesNotMatch(history, /DIFFERENT_WORKSPACE|HIDDEN_REASONING|GUEST_INPUT|OPT_OUT|PRIVATE_INPUT/)
+    if (registry.environments) {
+      await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: alternate }])
+      await command(reader, 'history pnpm', 'error')
+      await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: process.cwd() }])
+      assert.ok((await command(reader, 'history pnpm')).includes(preference))
+    }
+    await registry.archiveSession('pending')
+    assert.doesNotMatch(await command(reader, 'history pnpm'), /pnpm/)
     await command(reader, 'history off')
     await command(reader, 'history pnpm', 'error')
     assert.equal(requests.length, before, 'history search should not call a model')

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
+import { mainDirectory } from '../lib/workspace.js'
 
 const { DSH_INSTALL_DIR, DSH_NODE_EXECUTABLE } = process.env
 const tempName = /^dsh-memory-test-[A-Za-z0-9]{6}$/
@@ -71,7 +72,16 @@ async function withHost(phase, run, { config = {}, compaction = false, sessionQu
     await mount('session-persistence-jsonl', { root: join(root, 'sessions'), compression: 'none' })
     for (const name of ['session-data-persisted', 'session-projection', 'workspace', 'agent', 'llm',
       'commands', 'system-prompt', 'tools', 'tool-registry-native', 'agent-loop', 'user-questions']) await mount(name)
-    if (sessionQuery) await mount('session-query-sqlite', { path: ':memory:', openAt: 'never' })
+    const registry = ctx.get('workspaceRegistry')
+    if (sessionQuery) {
+      await mount('session-query-sqlite', { path: ':memory:', openAt: 'never' })
+      if (registry.environments) {
+        await mount('fs-local')
+        await mount('working-directory', { defaultDirectory: root })
+        await mount('sandbox-policy', { mode: 'read-only', workspaceRoot: root })
+        await mount('session-environment')
+      }
+    }
     if (compaction) {
       await mount('token-meter')
       await mount('compaction-basic', { thresholdRatio: 0.5, headroomTokens: 1024, retainTokens: 1 })
@@ -92,13 +102,18 @@ async function withHost(phase, run, { config = {}, compaction = false, sessionQu
       }())
     }
 
-    const workspace = await ctx.get('workspaceRegistry').create(root)
+    const workspace = await registry.create(root)
+    assert.equal(mainDirectory(registry, workspace), root)
     const agents = ctx.get('agents')
     async function create(sessionId, project = workspace) {
+      const cwd = mainDirectory(registry, project)
+      assert.ok(cwd, 'the registered main directory must be readable')
       const { agent } = await agents.create({
-        sessionId, meta: { cwd: project.path }, agentOptions: { provider: 'local', model: 'fixture' },
+        sessionId, meta: { cwd }, agentOptions: { provider: 'local', model: 'fixture' },
       })
       await project.attachSession(agent.id)
+      assert.equal(agent.session.header.cwd, cwd)
+      if (registry.environments) assert.equal(registry.resolveBySession(agent.id).id, project.id)
       return agent
     }
     async function command(agent, args, kind = 'success') {

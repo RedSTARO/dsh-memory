@@ -4,14 +4,16 @@ import { z } from 'zod'
 import { memoryCommand } from './lib/command.js'
 import { domainSpec, Memory, MemoryError } from './lib/memory.js'
 import { memoryTool } from './lib/tool.js'
-import { digest, excerpt, isExternal, prompt, registerCapture } from './lib/capture.js'
+import { digest, excerpt, prompt, registerCapture } from './lib/capture.js'
+import { inputKind, memorySource, originalAppend } from './lib/sources.js'
+import { workspaceOf } from './lib/workspace.js'
 import { searchHistory } from './lib/history.js'
 import { Learner } from './lib/learning.js'
 import { registerWorkspaceSettings } from './lib/workspace-settings.js'
 import { declinesRecall, optsOut, safeExcerpt, safeNote } from './lib/safety.js'
 
-export const name = 'dsh-memory'
-export const inject = ['profileContext', 'agents', 'commands', 'llm', 'sessionProjections', 'storageDomain', 'tools', 'workspaceRegistry']
+export const name = memorySource
+export const inject = ['profileContext', 'agents', 'commands', 'sessionProjections', 'storageDomain', 'tools', 'workspaceRegistry']
 export { Config }
 
 const historyRequest = /(?:之前|上次|以前|先前|前面|历史|过往|过去|刚才|另一个).{0,12}(?:对话|聊天|会话|说过|讨论|聊过|你说|提到)|(?:查|搜|回顾|找|回忆).{0,8}(?:会话|聊天记录|对话记录)|\b(?:previous|last|past|old|earlier|prior) (?:sessions?|chats?|conversations?|discussions?)\b|\bchat history\b/iu
@@ -19,7 +21,7 @@ const historyRequest = /(?:之前|上次|以前|先前|前面|历史|过往|过�
 // Do not cache transcripts or mark a proposed reminder as read. The host folds only
 // committed events, including on resume, after a failed step and after compaction.
 const projection = {
-  key: 'dshMemory', stateVersion: 6,
+  key: 'dshMemory', stateVersion: 7,
   stateSchema: z.object({
     turn: z.int().nullable(), owner: z.boolean(), blocked: z.boolean(),
     children: z.array(z.string()), delegated: z.boolean(),
@@ -41,29 +43,18 @@ const projection = {
     }
     if (event.type !== 'user/message') return state
     const message = event.data
-    if (message.source.kind === name) return { ...state, last: digest(prompt(message)), lastSeq: event.seq }
+    const kind = inputKind(message, state.children)
+    if (kind === 'context' && message.source.kind === name) return { ...state, last: digest(prompt(message)), lastSeq: event.seq }
     if (state.turn == null) return state
     // A child created by this owner turn may report back mid-task. This is not
     // a peer-session relay: the parent keeps read access, but writes need review.
-    const { source } = message
-    if (source.kind === 'subagent-settled' || (source.kind === 'agent-message' && source.channel == null
-      && source.principal == null && state.children.includes(source.senderSessionId))) {
-      return { ...state, delegated: true }
-    }
-    if (isExternal(message)) return { ...state, blocked: true }
-    if (message.source.kind !== 'user') return state
+    if (kind === 'context') return state
+    if (kind === 'blocked' || !originalAppend(event)) return { ...state, blocked: true }
+    if (kind === 'child') return { ...state, delegated: true }
     const text = prompt(message)
     const history = historyRequest.test(text) && !/(?:不要|别|禁止|无需|不许|勿).{0,20}(?:查|搜|访问|历史|会话)|\b(?:don['’]?t|do not|never)\b/iu.test(text)
     return { ...state, owner: true, privateTurn: state.privateTurn || !excerpt(message), noRecall: state.noRecall || declinesRecall(text), history }
   },
-}
-
-function workspaceOf(ctx, agent) {
-  if (!agent || ctx.agents.get(agent.id) !== agent) return
-  const { origin, delegationDepth } = agent.session.header
-  if (origin === 'subagent' || origin === 'side' || delegationDepth > 0) return
-  if (ctx.workspaceRegistry.archivedSessionIds.includes(agent.id)) return
-  return ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(agent.id))?.id
 }
 
 function reminder(snapshot, previous) {
@@ -154,6 +145,7 @@ export async function apply(ctx, config = {}) {
       if (agent.status !== 'running' || ctx.agents.currentInitiator() !== agent) {
         throw new MemoryError('记忆工具仅供当前会话正在运行的助手调用。')
       }
+      if (memory.mode(workspace) !== 'off' && !canRecall(agent)) throw new MemoryError('当前预设未直接提供记忆工具。')
       const current = state.stateOf(agent.session)
       if (current.blocked) throw new MemoryError('本轮包含访客、外部转发或身份未确认的消息，请在新的独立用户轮次中操作记忆。')
       if (start == null || current.turn !== start || !current.owner) {
@@ -252,11 +244,15 @@ export async function apply(ctx, config = {}) {
     }
   }
   function canRecall(agent) {
-    const seen = new Set()
-    for (let tool = ctx.tools.get('memory', agent); tool && !seen.has(tool); tool = tool.origin) {
-      if (tool === writable || tool === readonly) return true
-      seen.add(tool)
-    }
+    // ToolDefinition.origin is DSH's public host-derivation chain. A matching
+    // name alone, a hidden tool or a temporarily absent root grants no access.
+    try {
+      const seen = new Set()
+      for (let tool = ctx.tools.get(writable.name, agent); tool && !seen.has(tool); tool = tool.origin) {
+        if (tool === writable || tool === readonly) return true
+        seen.add(tool)
+      }
+    } catch { /* The registry is unavailable. */ }
     return false
   }
   ctx.tools.include({
@@ -270,12 +266,15 @@ export async function apply(ctx, config = {}) {
   registerWorkspaceSettings(ctx, memory, lifetime.signal)
   const denyCapture = registerCapture(ctx, learner, memory, workspaceOf, canRecall)
 
-  ctx.on('agent/pre-step', async ({ agent, signal, modelSelection }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, signal, modelSelection, messages }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter' || signal.aborted || lifetime.signal.aborted) return decision
-    const incoming = decision.messages.filter(message => message.source.kind === 'user')
-    if (!incoming.length || decision.messages.some(isExternal)) return decision
     try {
+      const incoming = decision.messages.filter(message => inputKind(message) === 'owner')
+      if (!incoming.length || decision.messages.some(message => inputKind(message) === 'blocked')
+        || !Array.isArray(messages) || messages.some(message => inputKind(message) === 'blocked')
+        || incoming.some(message => !messages.some(original => original.id === message.id
+          && inputKind(original) === 'owner' && prompt(original) === prompt(message)))) return decision
       const workspace = workspaceOf(ctx, agent)
       if (!workspace) return decision
       const current = state.stateOf(agent.session)
@@ -294,7 +293,9 @@ export async function apply(ctx, config = {}) {
         if (options.autoRecall) ids = await learner.semantic(workspace, agent, query, route, signal, options.recallGlobal ? undefined : 'project')
       }
       const snapshot = await memory.recall(workspace, query, () => canRecall(agent), ids)
-      if (signal.aborted || lifetime.signal.aborted || workspace !== workspaceOf(ctx, agent)) return decision
+      const latest = state.stateOf(agent.session)
+      if (signal.aborted || lifetime.signal.aborted || workspace !== workspaceOf(ctx, agent)
+        || latest.turn !== current.turn || latest.blocked || latest.noRecall) return decision
       const message = reminder(snapshot, current.last)
       if (message) return { ...decision, messages: [...decision.messages, message] }
     } catch {

@@ -137,6 +137,38 @@ test('authority and observed cut must match, including a live source that advanc
   assert.equal(closed.length, 7)
 })
 
+test('the environment API replaces the path check, never the workspace ID, membership or archive check', async () => {
+  const { add, search, calls, workspace, registry } = fixture()
+  const valid = add('valid', turn(user('主题 visible')))
+  add('same-dir-unowned', turn(user('主题 unowned'))); workspace.sessionIds.pop()
+  add('other-dir', turn(user('主题 wrong')), { cwd: '/other' })
+  add('archived', turn(user('主题 archived'))); registry.archivedSessionIds.push('archived')
+  workspace.defaultEnvironmentId = 'environment'
+  await assert.rejects(search(), /权限/u)
+  registry.environments = { mainDirectory() { throw Error('missing') } }
+  await assert.rejects(search(), /权限/u)
+  assert.deepEqual(calls, [])
+  let main = workspace.path
+  delete workspace.path
+  registry.environments.mainDirectory = id => id === 'environment' ? main : undefined
+  assert.deepEqual((await search()).map(hit => hit.text), ['主题 visible'])
+  assert.deepEqual(calls.map(call => call.id), ['valid'])
+  const read = valid.data.readEvents
+  valid.data.readEvents = async (...args) => { main = '/moved'; return read(...args) }
+  await assert.rejects(search(), /权限/u)
+})
+
+test('a registry owner lookup miss or stale membership cannot authorize a history read', async () => {
+  const { add, search, calls, registry, workspace, agent } = fixture()
+  add('moved', turn(user('主题 moved')))
+  add('detached', turn(user('主题 detached')))
+  registry.resolveBySession = id => id === 'moved' ? { id: 'another' } : undefined
+  await assert.rejects(search(), /权限/u)
+  registry.resolveBySession = id => id === agent.id ? workspace : id === 'moved' ? { id: 'another' } : undefined
+  assert.deepEqual(await search(), [])
+  assert.deepEqual(calls, [])
+})
+
 test('incomplete, interrupted, mismatched, non-model and non-owner turns cannot provide evidence', async () => {
   const { add, search } = fixture()
   const answer = () => reply(text('主题 untrusted'))

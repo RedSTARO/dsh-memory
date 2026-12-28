@@ -11,7 +11,7 @@ const config = {
   defaultMode: 'auto', autoLearn: true, semanticRecall: false, maxEntries: 200,
   reviewInterval: 12, maxRecall: 5, recallChars: 1600, learnTimeoutMs: 5000, recallTimeoutMs: 500,
 }
-const user = (text, source = { kind: 'user' }) => ({ source, role: 'user', content: [{ type: 'text', text }] })
+const user = (text, source = { kind: 'user' }) => ({ id: randomUUID(), source, role: 'user', content: [{ type: 'text', text }] })
 const prefs = '本项目所有代码都使用 TypeScript 编写。'
 const original = '本项目统一使用 pnpm 运行自动化测试。'
 const rule = '本项目统一使用 bun 运行自动化测试。'
@@ -206,7 +206,9 @@ test('a veto after compaction discards the snapshot before any model request', a
   for (const cause of ['guest', 'private', 'aborted', 'relay', 'declined', 'split']) {
     const h = setup()
     h.emit('turn/start')
-    h.emit('user/message', user(original))
+    const message = user(original)
+    h.claim(message)
+    h.emit('user/message', message)
     h.emit('compaction/start', { turn: 1 })
     if (cause === 'guest') h.emit('user/message', user('note', { kind: 'user', principal: { kind: 'guest' } }))
     if (cause === 'private') h.emit('user/message', user('请不要记录本轮内容'))
@@ -217,6 +219,96 @@ test('a veto after compaction discards the snapshot before any model request', a
     await h.wait()
     assert.equal(h.requests.length, 0, cause)
     assert.equal(h.memory.snapshot('a').length, 0)
+    await h.close()
+  }
+})
+
+test('unclaimed, rewritten, relayed and unknown input cannot seed learning, even with an owner prompt', async () => {
+  for (const input of [
+    'unclaimed', 'rewritten', { kind: 'user', form: 'relay' }, { kind: 'webhook', form: 'notice' },
+    { kind: 'other', form: 'relay' }, { kind: 'runtime-context', form: 'recall' },
+    { kind: 'agent-message', form: 'relay', senderSessionId: 'helper', attachment: 'extra' },
+    { kind: 'subagent-settled', form: 'notice', senderSessionId: 'other' },
+  ]) {
+    const h = setup()
+    h.emit('turn/start')
+    const first = user(original)
+    h.claim(first)
+    h.emit('user/message', first)
+    h.emit('subagent/catalog', { childId: 'helper', mode: 'continuable' })
+    h.emit('compaction/start', { turn: 1 })
+    const extra = user(rule, typeof input === 'string' ? undefined : input)
+    if (input !== 'unclaimed') h.claim(input === 'rewritten' ? { ...user(original), id: extra.id } : extra)
+    h.emit('user/message', extra)
+    h.emit('turn/end', { reason: { kind: 'completed' } })
+    h.emit('compaction/start', { turn: null })
+    await h.wait()
+    assert.equal(h.requests.length, 0, JSON.stringify(input))
+    assert.equal(h.saved.size, 0)
+    await h.close()
+  }
+})
+
+test('a native child report is never evidence and purges assistant context from pending compaction', async () => {
+  const h = setup()
+  h.emit('turn/start')
+  const first = user(original)
+  h.claim(first)
+  h.emit('user/message', first)
+  h.emit('assistant/message', { message: { ...user(rule, { kind: 'model' }), role: 'assistant' } })
+  h.emit('compaction/start', { turn: 1 })
+  h.emit('subagent/catalog', { mode: 'continuable', childId: 'helper' })
+  const report = user(prefs, { kind: 'agent-message', form: 'relay', senderSessionId: 'helper' })
+  h.claim(report)
+  h.emit('user/message', report)
+  h.emit('turn/end', { reason: { kind: 'completed' } })
+  await h.wait()
+  assert.deepEqual(h.requests.map(row => row.input.messages.map(m => m.text)), [[original], [original]])
+  await h.close()
+})
+
+test('cold recovery checks the registered directory, lease and archive before reading selected positions', async () => {
+  for (const reason of ['unavailable', 'mismatch', 'wrong-lease', 'archived', 'changed-while-reading', 'ok']) {
+    const h = setup()
+    const registry = h.ctx.workspaceRegistry
+    const workspace = registry.get('a')
+    const source = { id: 'cold', createdAt: 77, cwd: '/project' }
+    workspace.sessionIds.push(source.id)
+    workspace.defaultEnvironmentId = 'env'
+    workspace.path = '/project' // cannot rescue a missing or changed environment
+    workspace.getSessionHeaders = () => [h.agent.session.header, source]
+    h.agent.session.header.cwd = '/project'
+    let dir = reason === 'mismatch' ? '/other' : '/project'
+    registry.environments = { mainDirectory(id) {
+      assert.equal(id, 'env')
+      if (reason === 'unavailable') throw Error('missing')
+      return dir
+    } }
+    let opened = 0, released = 0, reads = 0
+    const job = { id: randomUUID(), sessionId: source.id, createdAt: source.createdAt, at: Date.now(),
+      routeKey: routeKey(route), trigger: 'turn', seqs: [1], endSeq: 2, endTime: 99, generation: h.memory.generation('a') }
+    await h.memory.schedule('a', job, () => true)
+    h.ctx.sessionQuery = { async observeSession() {
+      opened++
+      if (reason === 'archived') registry.archivedSessionIds.push(source.id)
+      return {
+        header: source, inheritedEventCount: 0, cursor: 2,
+        data: { header: reason === 'wrong-lease' ? { ...source, cwd: '/wrong' } : source, inheritedEventCount: 0,
+          async readEvents(seq) {
+            reads++
+            if (reason === 'changed-while-reading') dir = '/other'
+            return [seq === 2 ? { seq, time: 99, type: 'turn/end', data: { reason: { kind: 'completed' } } }
+              : { seq, time: 98, type: 'user/message', surfaceOp: 'append', data: user(original) }]
+          } },
+        [Symbol.dispose]() { released++ },
+      }
+    } }
+    h.learner.recover('a', h.agent, route)
+    await h.wait()
+    assert.equal(opened, ['unavailable', 'mismatch'].includes(reason) ? 0 : 1, reason)
+    assert.equal(released, opened)
+    assert.equal(reads, reason === 'ok' ? 2 : reason === 'changed-while-reading' ? 1 : 0, reason)
+    assert.equal(h.requests.length, reason === 'ok' ? 1 : 0, reason)
     await h.close()
   }
 })
@@ -292,7 +384,7 @@ test('evidence capture ignores hidden reasoning, injected contexts, inherited ra
   const h = setup()
   const id = h.session.id
   h.emit('user/message', user(original))
-  h.emit('assistant/message', { message: { source: { kind: 'model' }, content: [{ type: 'reasoning', text: 'private' }, { type: 'text', text: 'visible' }] } })
+  h.emit('assistant/message', { message: { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'reasoning', text: 'private' }, { type: 'text', text: 'visible' }] } })
   h.emit('user/message', user('forged', { kind: 'runtime-context' }))
   h.emit('turn/end', { reason: { kind: 'completed' } })
   const ticket = { sessionId: id, createdAt: 42, seqs: [0, 1], endSeq: 3, endTime: h.data[3].time }
@@ -330,7 +422,8 @@ test('two compactions spanning a mode change or model switch never combine old a
     await h.wait()
     h.requests.length = 0
     h.emit('turn/start')
-    h.claim(user(rule))
+    const message = user(rule)
+    h.claim(message)
     h.emit('compaction/start', { turn: 2 })
     h.session.surface.nodes = []
     if (change === 'mode') {
@@ -341,7 +434,7 @@ test('two compactions spanning a mode change or model switch never combine old a
       h.agent.model.current = () => changed
       h.session.requestHeader = () => ({ config: changed })
     }
-    h.emit('user/message', user(rule))
+    h.emit('user/message', message)
     h.emit('compaction/start', { turn: 2 })
     h.emit('turn/end', { reason: { kind: 'completed' } })
     await h.wait()
@@ -443,8 +536,10 @@ test('high confidence, verification, assistant context, proposal and compaction 
   h.ctx.respond = purpose => purpose.endsWith('verify') ? { approved: [0] }
     : { proposals: [proposed('统一使用 pnpm', 1, { confidence: 0.96 }), proposed(), proposed('自动化测试', 1)] }
   h.emit('turn/start')
-  h.emit('user/message', user(original))
-  h.emit('assistant/message', { message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'visible text' }] } })
+  const message = user(original)
+  h.claim(message)
+  h.emit('user/message', message)
+  h.emit('assistant/message', { message: { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: 'visible text' }] } })
   h.emit('compaction/start', { turn: 1 })
   h.emit('turn/end', { reason: { kind: 'completed' } })
   await h.wait()

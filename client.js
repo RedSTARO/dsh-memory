@@ -45,8 +45,8 @@ window.__ModuleLoader__.load({
         ['recallTimeoutMs', 'ms', '检索总超时', 'Retrieval timeout', '向量检索和模型重排共享此时限。', 'Shared by local embeddings and model ranking.'],
       ],
       vectors: [
-        ['embeddingUrl', '', '本机服务地址', 'Local endpoint', '留空关闭。仅限本机回环地址，不可包含凭据、查询参数或片段。', 'Leave blank to disable. Loopback addresses only, without credentials, query strings or fragments.'],
-        ['embeddingModel', '', '向量模型名称', 'Embedding model', '使用已部署的模型，不会自动下载。', 'Use an installed model. No automatic download.'],
+        ['embeddingUrl', '', '本机服务地址', 'Local endpoint', '留空关闭。支持本机回环地址或经主机授权的 local://embeddinggemma-2（不开放端口）。', 'Leave blank to disable. Use a loopback URL or the host-authorized local://embeddinggemma-2 worker (no listening port).'],
+        ['embeddingModel', '', '向量模型名称', 'Embedding model', '自动或只读模式下可检索中英文与代码笔记。EmbeddingGemma 2 优先使用 Vulkan GPU，失败时尝试本机 CPU。不会自动下载。', 'Automatic and read-only modes can search notes in Chinese, English and code. EmbeddingGemma 2 prefers the Vulkan GPU, with a local CPU fallback. No automatic download.'],
         ['embeddingTimeoutMs', 'ms', '向量阶段超时', 'Embedding timeout', '实际等待时间不超过检索总超时。', 'Also bounded by the overall retrieval timeout.'],
         ['embeddingCandidates', 'notes', '向量候选数', 'Candidate notes'],
         ['embeddingBatch', 'texts', '每批文本数', 'Texts per batch'],
@@ -77,12 +77,14 @@ window.__ModuleLoader__.load({
         costs: '自动学习、整理与语义重排会向当前模型发送筛选后的内容，可能消耗额外额度。笔记在主机上明文保存。',
         basics: '常用选项', learning: '学习与复核', queue: '后台任务与恢复', review: '整理与撤销', recall: '召回与上下文', vectors: '本机向量检索', history: '历史检索范围',
         learningOff: '后台自动学习已关闭。相关参数可提前设置。', reviewOff: '自动整理已关闭，整理间隔暂不生效。',
-        historyHelp: '仅限制已授权工作区的搜索范围。调整这些数值不会开启历史检索。', vectorsHelp: '使用 OpenAI 兼容的本机 embeddings 服务。该服务会收到查询和候选笔记，请只使用可信服务。',
+        historyHelp: '仅限制已授权工作区的搜索范围。调整这些数值不会开启历史检索。', vectorsHelp: '本机进程或兼容 OpenAI 的本机服务会收到查询和候选笔记。用 /memory status 查看检索状态。',
         search: '查找配置项', searchHint: '搜索名称或参数名', clear: '清除搜索', noMatch: '没有匹配的配置项。',
         hours: '小时', ms: '毫秒', chars: '字符', notes: '条', percent: '%', turns: '轮', jobs: '项', changes: '条', chats: '个', snippets: '条', texts: '条', events: '个',
         reset: '恢复配置档默认值', resetHint: '已预览继承值。保存后移除配置档的自定义项，不更改工作区覆盖或删除笔记。', resetOne: '恢复「{name}」的默认值',
         defaults: '默认 {value}', range: '整数 {min}–{max}', enabled: '已启用', disabled: '未启用',
-        invalidNumber: '请输入 {min}–{max} 范围内的整数。', invalidUrl: '使用 http(s)://localhost、127.0.0.1 或 [::1]，带完整接口路径，不含凭据或参数。',
+        configured: '已配置',
+        invalidNumber: '请输入 {min}–{max} 范围内的整数。', invalidUrl: '使用 local://embeddinggemma-2 或完整的 HTTP(S) 回环路径（localhost、127.0.0.1 或 [::1]），不含凭据或参数。',
+        invalidDeviceModel: '本机进程的模型名需为 embeddinggemma-2。',
         invalidModel: '请输入 1–128 个字符的模型名，不含控制字符。', invalid: '请检查「{field}」。',
         discard: '放弃修改', save: '保存配置档设置', pending: '有未保存的修改', saving: '正在保存…', saved: '配置档设置已保存并生效',
         conflict: '配置档已在别处更改，未覆盖新值。请放弃本次修改后重新编辑。', failed: '未能确认保存。请检查连接、权限和配置后重试。',
@@ -102,12 +104,14 @@ window.__ModuleLoader__.load({
         costs: 'Learning, consolidation and ranking send filtered content to the current model and may count toward usage. Notes are stored in plaintext on the host.',
         basics: 'General', learning: 'Learning and verification', queue: 'Background tasks and recovery', review: 'Consolidation and undo', recall: 'Recall and context', vectors: 'Local embeddings', history: 'Past-chat search limits',
         learningOff: 'Background learning is off. Set preferences here for later.', reviewOff: 'Automatic consolidation is off. Intervals are paused.',
-        historyHelp: 'Only limits searches in opted-in workspaces. These fields do not grant access.', vectorsHelp: 'Use a trusted OpenAI-compatible local embeddings service. It will receive queries and candidate notes.',
+        historyHelp: 'Only limits searches in opted-in workspaces. These fields do not grant access.', vectorsHelp: 'The local worker or trusted OpenAI-compatible loopback service receives the query and candidate notes. Check /memory status for details.',
         search: 'Find profile settings', searchHint: 'Search by label or key', clear: 'Clear search', noMatch: 'No matching settings.',
         hours: 'hours', ms: 'ms', chars: 'chars', notes: 'notes', percent: '%', turns: 'turns', jobs: 'tasks', changes: 'changes', chats: 'sessions', snippets: 'snippets', texts: 'texts', events: 'events',
         reset: 'Reset profile to defaults', resetHint: 'Previewing inherited values. Save to remove profile overrides. Workspace overrides and notes will not change.', resetOne: 'Reset {name} to default',
         defaults: 'Default: {value}', range: 'Integer {min}–{max}', enabled: 'Enabled', disabled: 'Disabled',
-        invalidNumber: 'Enter a whole number from {min} to {max}.', invalidUrl: 'Enter a full HTTP(S) path on localhost, 127.0.0.1 or [::1], without credentials, a query or a fragment.',
+        configured: 'Configured',
+        invalidNumber: 'Enter a whole number from {min} to {max}.', invalidUrl: 'Use local://embeddinggemma-2 or a full HTTP(S) path on localhost, 127.0.0.1 or [::1], without credentials, a query or a fragment.',
+        invalidDeviceModel: 'Set the model name to embeddinggemma-2 for the on-device worker.',
         invalidModel: 'Enter a model name of 1–128 characters without control characters.', invalid: 'Check “{field}”.',
         discard: 'Discard changes', save: 'Save profile settings', pending: 'Unsaved changes', saving: 'Saving…', saved: 'Profile settings saved and applied',
         conflict: 'The profile changed elsewhere. Nothing was overwritten. Discard your draft before editing the new values.', failed: 'Could not confirm the save. Check the connection, permissions and settings, then try again.',
@@ -293,6 +297,7 @@ window.__ModuleLoader__.load({
       if (typeof meta.default === 'number') {
         if (!/^\d+$/.test(String(value)) || Number(value) < meta.min || Number(value) > meta.max) return t('invalidNumber', meta)
       } else if (key === 'embeddingUrl' && value) {
+        if (value === 'local://embeddinggemma-2') return
         if (value.length > 2048 || /[\s\\?#\p{Cc}]/u.test(value)
           || !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9]\d{0,4})?\//i.test(value)) return t('invalidUrl')
         try {
@@ -357,6 +362,9 @@ window.__ModuleLoader__.load({
           if (error || value !== initial) ops.push({ op: 'set', path: [key], value })
         }
       }
+      if (resolved.embeddingUrl === 'local://embeddinggemma-2' && resolved.embeddingModel !== 'embeddinggemma-2') {
+        errors.embeddingModel = t('invalidDeviceModel')
+      }
       const dirty = ops.length > 0
       const invalid = Object.keys(errors)[0]
       const clear = () => { stage(null); notify('') }
@@ -417,7 +425,7 @@ window.__ModuleLoader__.load({
         rows.push(h('details', { key: name, className: 'dm-card', open },
           h('summary', { onClick: e => { e.preventDefault(); expand({ ...expanded, [name]: !open }) } }, t(name),
             error ? h('small', { className: 'dm-error' }, t('invalid', { field: t(error[0]) }))
-              : changed ? h('small', null, t('pending')) : name === 'vectors' && h('small', null, t(resolved.embeddingUrl ? 'enabled' : 'disabled'))),
+              : changed ? h('small', null, t('pending')) : name === 'vectors' && h('small', null, t(resolved.embeddingUrl ? 'configured' : 'disabled'))),
           hint && h('div', { className: 'dm-info' }, Info(hint)), h('div', { className: 'dm-rule' }, list.map(renderField))))
       }
       return h('form', { ref: root, className: 'dm-zone', noValidate: true, onSubmit: save, 'aria-labelledby': id },
