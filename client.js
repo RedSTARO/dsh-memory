@@ -80,12 +80,12 @@ window.__ModuleLoader__.load({
         historyHelp: '仅限制已授权工作区的搜索范围。调整这些数值不会开启历史检索。', vectorsHelp: '本机进程或兼容 OpenAI 的本机服务会收到查询和候选笔记。用 /memory status 查看检索状态。',
         search: '查找配置项', searchHint: '搜索名称或参数名', clear: '清除搜索', noMatch: '没有匹配的配置项。',
         hours: '小时', ms: '毫秒', chars: '字符', notes: '条', percent: '%', turns: '轮', jobs: '项', changes: '条', chats: '个', snippets: '条', texts: '条', events: '个',
-        reset: '恢复配置档默认值', resetHint: '已预览继承值。保存后移除配置档的自定义项，不更改工作区覆盖或删除笔记。', resetOne: '恢复「{name}」的默认值',
+        reset: '恢复配置档默认值', resetHint: '已预览继承值。保存后移除配置档的自定义项，不更改工作区覆盖或删除笔记。', resetOne: '重置「{name}」为默认值', resetField: '重置',
         defaults: '默认 {value}', range: '整数 {min}–{max}', enabled: '已启用', disabled: '未启用',
         configured: '已配置',
         invalidNumber: '请输入 {min}–{max} 范围内的整数。', invalidUrl: '使用 local://embeddinggemma-2 或完整的 HTTP(S) 回环路径（localhost、127.0.0.1 或 [::1]），不含凭据或参数。',
         invalidDeviceModel: '本机进程的模型名需为 embeddinggemma-2。',
-        invalidModel: '请输入 1–128 个字符的模型名，不含控制字符。', invalid: '请检查「{field}」。',
+        invalidModel: '请输入 1–128 个字符的模型名，不含控制字符。', invalid: '请检查「{field}」。', invalidFields: '请检查以下设置',
         discard: '放弃修改', save: '保存配置档设置', pending: '有未保存的修改', saving: '正在保存…', saved: '配置档设置已保存并生效',
         conflict: '配置档已在别处更改，未覆盖新值。请放弃本次修改后重新编辑。', failed: '未能确认保存。请检查连接、权限和配置后重试。',
         loading: '正在读取设置…', unavailable: '无法读取记忆配置。请确认插件已启用且已加载最新版，再刷新页面。', locked: '当前连接只允许查看设置。', retry: '重试',
@@ -107,12 +107,12 @@ window.__ModuleLoader__.load({
         historyHelp: 'Only limits searches in opted-in workspaces. These fields do not grant access.', vectorsHelp: 'The local worker or trusted OpenAI-compatible loopback service receives the query and candidate notes. Check /memory status for details.',
         search: 'Find profile settings', searchHint: 'Search by label or key', clear: 'Clear search', noMatch: 'No matching settings.',
         hours: 'hours', ms: 'ms', chars: 'chars', notes: 'notes', percent: '%', turns: 'turns', jobs: 'tasks', changes: 'changes', chats: 'sessions', snippets: 'snippets', texts: 'texts', events: 'events',
-        reset: 'Reset profile to defaults', resetHint: 'Previewing inherited values. Save to remove profile overrides. Workspace overrides and notes will not change.', resetOne: 'Reset {name} to default',
+        reset: 'Reset profile to defaults', resetHint: 'Previewing inherited values. Save to remove profile overrides. Workspace overrides and notes will not change.', resetOne: 'Reset {name} to default', resetField: 'Reset',
         defaults: 'Default: {value}', range: 'Integer {min}–{max}', enabled: 'Enabled', disabled: 'Disabled',
         configured: 'Configured',
         invalidNumber: 'Enter a whole number from {min} to {max}.', invalidUrl: 'Use local://embeddinggemma-2 or a full HTTP(S) path on localhost, 127.0.0.1 or [::1], without credentials, a query or a fragment.',
         invalidDeviceModel: 'Set the model name to embeddinggemma-2 for the on-device worker.',
-        invalidModel: 'Enter a model name of 1–128 characters without control characters.', invalid: 'Check “{field}”.',
+        invalidModel: 'Enter a model name of 1–128 characters without control characters.', invalid: 'Check “{field}”.', invalidFields: 'Check these settings',
         discard: 'Discard changes', save: 'Save profile settings', pending: 'Unsaved changes', saving: 'Saving…', saved: 'Profile settings saved and applied',
         conflict: 'The profile changed elsewhere. Nothing was overwritten. Discard your draft before editing the new values.', failed: 'Could not confirm the save. Check the connection, permissions and settings, then try again.',
         loading: 'Loading settings…', unavailable: 'Cannot read memory settings. Check that the plugin is enabled and up to date, then refresh the page.', locked: 'This connection has read-only access.', retry: 'Retry',
@@ -128,70 +128,104 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // Follow General Settings and the Switch/Input/Button primitives without
+    // importing private client modules. The shell owns the side gutters.
     const css = `
-      .dshm{width:100%;min-width:0;padding:8px 0;color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.5;overflow-wrap:anywhere;container-type:inline-size}
+      .dshm{display:flex;flex-direction:column;gap:28px;width:100%;min-width:0;padding:8px 0;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;overflow-wrap:anywhere;container-type:inline-size}
       .dshm *{box-sizing:border-box;min-width:0}
-      .dshm h2,.dshm h3,.dshm p{margin:0}
-      .dshm h2{font-size:18px;line-height:28px;font-weight:500}
-      .dshm h3,.dshm summary{font-size:14px;line-height:22px;font-weight:500}
-      .dshm .dm-sub,.dshm small{display:block;font-size:13px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-secondary)}
-      .dshm .dm-zone{margin-top:24px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
-      .dshm .dm-card{padding:0 16px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);border-radius:12px}
-      .dshm .dm-row,.dshm .dm-inline,.dshm .dm-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
-      .dshm .dm-inline,.dshm .dm-actions{flex-wrap:wrap;gap:8px}
-      .dshm .dm-row{padding:14px 0;scroll-margin-block:88px}
-      .dshm .dm-row+.dm-row,.dshm .dm-rule{border-top:1px solid var(--dsw-alias-border-l1)}
-      .dshm .dm-label{flex:1 1 180px}
-      .dshm .dm-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;max-width:100%;flex-shrink:0}
-      .dshm .dm-control small{white-space:nowrap}
+      .dshm h2,.dshm h3,.dshm p,.dshm form{margin:0}
+      .dshm h2{margin-bottom:-4px;font-size:18px;line-height:28px;font-weight:500}
+      .dshm h3{font-size:13px;line-height:22px;font-weight:500}
+      .dshm .dm-sub,.dshm small{display:block;font-size:12px;font-weight:400;line-height:18px;color:var(--dsw-alias-label-secondary)}
+      .dshm .dm-zone{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+      .dshm .dm-card{padding:0 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border-radius:var(--dsw-radius-xl,20px)}
+      .dshm .dm-row,.dshm .dm-inline,.dshm .dm-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .dshm .dm-row{flex-wrap:nowrap;gap:24px;padding:16px 0}
+      .dshm .dm-row+.dm-row,.dshm .dm-rule,.dshm details+details{border-top:.5px solid var(--dsw-alias-border-l2)}
+      .dshm .dm-label{flex:1;display:grid;gap:4px}
+      .dshm .dm-heading{display:flex;align-items:center;flex-wrap:wrap;gap:0 8px}
+      .dshm .dm-control{display:flex;align-items:center;gap:8px;max-width:100%;flex:none}
+      .dshm .dm-control small{white-space:nowrap;font-size:14px}
       .dshm .dm-wide{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
-      .dshm .dm-wide .dm-control{justify-content:flex-start}
-      .dshm .dm-wide select,.dshm .dm-wide input{flex:1 1 auto;width:100%}
-      .dshm :is(input,select,button){color:inherit;font:inherit;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);padding:6px 10px;min-height:36px;max-width:100%;line-height:20px}
-      .dshm input[type=number]{width:102px;font-variant-numeric:tabular-nums}
-      .dshm input[type=search]{width:100%;flex:1 1 160px}
+      .dshm .dm-wide :is(select,input){width:100%}
+      .dshm :is(input,select,button,summary){font:inherit;color:inherit;scroll-margin-block:16px 144px}
       .dshm :is(button,summary,select){cursor:pointer}
-      .dshm :disabled{opacity:.6;cursor:default}
-      .dshm :is(input,select,button,summary):focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-      .dshm :is(button,summary):not(:disabled):hover{background-color:var(--dsw-alias-bg-layer-2)}
-      .dshm .dm-submit{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);border-color:transparent;font-weight:500}
-      .dshm .dm-submit:not(:disabled):hover{background:var(--dsw-alias-label-primary);opacity:.87}
-      .dshm .dm-clear{border-color:transparent;background:none;color:var(--dsw-alias-label-secondary);font-size:13px}
-      .dshm .dm-switch,.dshm .dm-revert{display:grid;place-items:center;background:none;border:0;min-height:40px;min-width:36px;padding:2px}
-      .dshm .dm-revert{color:var(--dsw-alias-label-secondary)}
-      .dshm .dm-switch span{display:block;border-radius:999px;width:38px;height:22px;padding:3px;background:var(--dsw-alias-label-secondary)}
-      .dshm .dm-switch span:after{content:'';display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-bg-base)}
-      .dshm .dm-switch[aria-checked=true] span{background:var(--dsw-alias-brand-primary)}
-      .dshm .dm-switch[aria-checked=true] span:after{margin-inline-start:16px}
-      .dshm .dm-actions{padding:10px 0}
+      .dshm :is(button,select,input):disabled{opacity:.4;cursor:not-allowed}
+      .dshm :is(select,button,summary,.dm-problems):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+      .dshm input,.dshm .dm-search{height:34px;border:.5px solid var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-layer-3);border-radius:var(--dsw-radius-md,12px);padding:0 12px;font-size:13px}
+      .dshm input::placeholder{color:var(--dsw-alias-label-tertiary)}
+      .dshm select,.dshm input[type=number]{height:36px;padding:0 12px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform);font-size:14px;max-width:100%;text-overflow:ellipsis}
+      .dshm input[type=number]{width:104px;text-align:center;font-variant-numeric:tabular-nums}
+      .dshm .dm-search{display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;background:var(--dsw-alias-bg-layer-1)}
+      .dshm .dm-search svg{flex:none;color:var(--dsw-alias-label-secondary)}
+      .dshm .dm-search input{flex:1;height:100%;padding:0;background:transparent;border:0;font-size:14px}
+      .dshm input:focus,.dshm .dm-search:focus-within{border-color:var(--dsw-alias-state-business-primary);outline:none}
+      .dshm input[aria-invalid=true]{border-color:var(--dsw-alias-state-error-primary);box-shadow:inset 0 0 0 1px var(--dsw-alias-state-error-primary)}
+      .dshm input:is([type=number],[aria-invalid=true]):focus{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+      .dshm button{display:inline-flex;align-items:center;justify-content:center;gap:4px;max-width:100%;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent;min-height:36px;padding:0 14px}
+      .dshm .dm-outline{box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3)}
+      .dshm .dm-submit{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
+      .dshm .dm-clear,.dshm .dm-revert{border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;min-height:28px;padding:0 10px}
+      .dshm .dm-revert{min-height:22px;padding:0 4px}
+      .dshm .dm-search button{width:24px;min-height:24px;padding:0;flex:none}
+      .dshm .dm-switch{position:relative;flex:none;width:36px;height:20px;min-height:0;padding:2px;border-radius:999px;corner-shape:round;justify-content:flex-start;background:var(--dsw-alias-border-l3)}
+      .dshm .dm-switch:disabled{opacity:.5;cursor:default}
+      .dshm .dm-switch span{width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-switch-thumb,var(--dsw-alias-label-primary-foreground))}
+      .dshm .dm-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}
+      .dshm .dm-switch[aria-checked=true] span{background:var(--dsw-alias-label-primary-foreground);transform:translateX(16px)}
+      @media(prefers-reduced-motion:no-preference){.dshm .dm-switch span{transition:transform 120ms ease}}
+      .dshm .dm-actions{padding:12px 0}
       .dshm .dm-actions .dm-inline{margin-inline-start:auto}
-      .dshm .dm-sticky{position:sticky;bottom:0;z-index:1;background:var(--dsw-alias-bg-base);border-top:1px solid var(--dsw-alias-border-l1)}
-      .dshm :is(input,button,summary,select){scroll-margin-block:18px 126px}
-      .dshm .dm-actions :is([role=status],[role=alert]){flex:1 1 140px;font-size:13px}
-      .dshm [role=alert],.dshm .dm-error{color:var(--dsw-alias-state-error-primary)}
-      .dshm [aria-invalid=true]{border-color:var(--dsw-alias-state-error-primary)}
-      .dshm .dm-ok{color:var(--dsw-alias-state-success-primary)}
-      .dshm progress{width:100%;height:4px;accent-color:var(--dsw-alias-brand-primary)}
-      .dshm details summary{display:flex;align-items:center;gap:10px;list-style:none;padding:13px 16px;margin:0 -16px;border-radius:12px}
+      .dshm .dm-sticky{position:sticky;bottom:0;z-index:1;background:var(--dsw-alias-bg-layer-2);border-top:.5px solid var(--dsw-alias-border-l2)}
+      .dshm .dm-actions :is([role=status],[role=alert]){flex:1 1 140px;font-size:12px;line-height:18px}
+      .dshm [role=alert],.dshm .dm-error{color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 75%,var(--dsw-alias-label-primary))}
+      .dshm .dm-problems{scroll-margin-block:16px 144px;padding:10px 12px;background:var(--dsw-alias-bg-module-platform);border-radius:var(--dsw-radius-md,12px);font-size:13px}
+      .dshm .dm-problems button{color:var(--dsw-alias-label-primary);text-decoration:underline;text-underline-offset:3px}
+      .dshm .dm-ok{display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary)}
+      .dshm .dm-ok::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-success-primary)}
+      .dshm progress{display:block;width:100%;height:4px;accent-color:var(--dsw-alias-state-business-primary)}
+      .dshm details summary{display:flex;align-items:center;gap:8px;list-style:none;padding:14px 8px;margin:0 -8px;border-radius:var(--dsw-radius-md,12px)}
       .dshm details summary::-webkit-details-marker{display:none}
-      .dshm details summary:before{content:'';width:7px;height:7px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);flex:none}
-      .dshm details[open] summary:before{transform:rotate(45deg)}
-      .dshm summary small{margin-inline-start:auto}
-      .dshm .dm-info{padding:8px 0 12px}
-      .dshm .dm-active{font-size:13px;color:var(--dsw-alias-label-secondary)}
+      .dshm summary>span{flex:1}
+      .dshm summary small{max-width:55%;text-align:end}
+      .dshm summary svg{flex:none;color:var(--dsw-alias-label-secondary)}
+      .dshm details[open] summary svg{transform:rotate(180deg)}
+      .dshm .dm-info{padding:0 0 12px}
+      .dshm .dm-sub+.dm-sub{margin-top:4px}
+      .dshm .dm-active{display:inline-flex;border-radius:999px;corner-shape:round;padding:1px 8px;font-size:11px;font-weight:500;line-height:17px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}
+      .dshm .dm-empty{padding:16px;text-align:center}
+      @media(hover:hover){
+        .dshm :is(.dm-clear,.dm-revert,.dm-outline,select,summary):hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+        .dshm .dm-submit:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
+      }
+      .dshm :is(.dm-clear,.dm-revert,.dm-outline,summary):active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}
       @container (max-width:440px){
         .dshm .dm-row:not(.dm-flag){display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
-        .dshm .dm-row .dm-control{justify-content:flex-start}
-        .dshm .dm-row select{flex:1 1 0}
-        .dshm :is(input,select,button){min-height:42px}
-        .dshm .dm-sticky{gap:4px;padding:6px 0}
-        .dshm .dm-sticky .dm-inline{gap:4px}
-        .dshm .dm-sticky button{padding:6px 8px;font-size:13px}
-        .dshm .dm-sticky :is([role=status],[role=alert]){max-height:60px;overflow:auto}
-        .dshm .dm-flag .dm-control{gap:2px}
+        .dshm .dm-row select{width:100%}
+        .dshm .dm-flag{gap:16px}
+        .dshm .dm-actions{gap:4px;padding:8px 0}
+        .dshm .dm-actions .dm-inline{gap:4px;justify-content:flex-end}
+        .dshm .dm-actions button{padding-inline:8px;font-size:13px}
+      }
+      @media(max-height:540px){.dshm .dm-sticky{position:static}}
+      @media(forced-colors:active){
+        .dshm :is(.dm-outline,.dm-submit,.dm-switch){border:1px solid ButtonText}
+        .dshm .dm-switch{padding:1px;forced-color-adjust:none;color:ButtonText;background:Canvas}
+        .dshm .dm-switch span{background:ButtonText}
+        .dshm .dm-switch[aria-checked=true]{background:Highlight}
+        .dshm .dm-switch[aria-checked=true] span{background:HighlightText}
+        .dshm input:focus,.dshm .dm-search:focus-within,.dshm .dm-switch:focus-visible{outline:2px solid Highlight}
+      }
+      @media(pointer:coarse){
+        .dshm :is(input,select),.dshm .dm-search input,.dshm input[type=number]{font-size:16px}
+        .dshm .dm-control :is(input,select),.dshm .dm-search,.dshm .dm-actions button,.dshm .dm-inline>.dm-clear{min-height:44px}
+        .dshm .dm-search button{width:40px;min-height:40px}
+        .dshm .dm-revert{min-height:36px;padding-inline:8px}
+        .dshm .dm-problems button{min-height:44px}
+        .dshm .dm-switch::before{content:'';position:absolute;inset:-12px -4px}
       }`
 
-    const Button = (text, onClick, disabled, className = '') => h('button', { type: 'button', className, onClick, disabled }, text)
+    const Button = (text, onClick, disabled, className = 'dm-outline') => h('button', { type: 'button', className, onClick, disabled }, text)
     const Info = text => h('p', { className: 'dm-sub' }, text)
     const Busy = text => h('progress', { 'aria-label': text })
     const message = (t, key) => key && h('span', key.endsWith('Saved') || key === 'saved'
@@ -208,9 +242,27 @@ window.__ModuleLoader__.load({
         modes.map(mode => h('option', { key: mode, value: mode }, t(mode))))
     }
 
-    function Row({ id, title, detail, error, wide, flag, children }) {
+    function Search({ t, value, onChange }) {
+      const input = useRef(null)
+      const clear = () => { onChange(''); input.current?.focus() }
+      return h('div', { className: 'dm-search' },
+        h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+          strokeLinecap: 'round', 'aria-hidden': true }, h('circle', { cx: 7, cy: 7, r: 5 }), h('path', { d: 'm11 11 3 3' })),
+        h('input', { ref: input, type: 'text', role: 'searchbox', 'aria-label': t('search'), placeholder: t('searchHint'), value,
+          onChange: event => onChange(event.target.value), onKeyDown: event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter') event.preventDefault()
+            if (event.key === 'Escape' && value) { event.preventDefault(); event.stopPropagation(); clear() }
+          } }),
+        value && h('button', { type: 'button', className: 'dm-clear', 'aria-label': t('clear'), title: t('clear'), onClick: clear },
+          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+            strokeLinecap: 'round', 'aria-hidden': true }, h('path', { d: 'm4 4 8 8m0-8-8 8' }))))
+    }
+
+    function Row({ id, title, detail, error, wide, flag, action, children }) {
       return h('div', { className: 'dm-row' + (wide ? ' dm-wide' : flag ? ' dm-flag' : '') },
-        h('div', { className: 'dm-label' }, h('label', { htmlFor: id }, title),
+        h('div', { className: 'dm-label' },
+          h('div', { className: 'dm-heading' }, h('label', { htmlFor: id }, title), action),
           h('small', { id: id + '-help' }, detail), error && h('small', { id: id + '-error', className: 'dm-error' }, error)),
         h('div', { className: 'dm-control' }, children))
     }
@@ -220,6 +272,7 @@ window.__ModuleLoader__.load({
       const session = useSessions(state => Object.values(state.byId).find(row => row.retainedBy?.mainView > 0)?.id)
       const items = useWorkspaces(state => state.items)
       const phase = useWorkspaces(state => state.phase)
+      const unavailable = useWorkspaces(state => state.state === 'error')
       const current = session && items.find(item => item.sessionIds.includes(session))?.workspaceId
       const [selected, select] = useState('')
       const [edited, edit] = useState(null)
@@ -266,12 +319,13 @@ window.__ModuleLoader__.load({
         return () => request.current?.abort()
       }, [workspaceId, reload, transfer])
 
+      const empty = unavailable ? message(t, 'workspaceError') : phase === 'ready' ? Info(t('none')) : Busy(t('loading'))
       return h('section', { className: 'dm-zone', 'aria-labelledby': id },
         h('div', { className: 'dm-inline' }, h('h3', { id }, t('workspace')),
           prefs && h('span', { className: 'dm-active' }, t('active', { value: t(prefs.mode === 'inherit' ? defaultMode : prefs.mode) }))),
-        !items.length ? Info(t(phase === 'ready' ? 'none' : 'loading')) : h('div', { className: 'dm-card' },
+        !items.length ? empty : h('div', { className: 'dm-card' },
           h(Row, { id: id + '-ws', title: t('select'), wide: true, detail: t('scope') },
-            h('select', { id: id + '-ws', value: workspaceId || '', disabled: dirty || pending, 'aria-describedby': id + '-ws-help',
+            h('select', { id: id + '-ws', value: workspaceId || '', title: item?.path, disabled: dirty || pending, 'aria-describedby': id + '-ws-help',
               onChange: event => select(event.target.value) },
             !item && h('option', { value: '' }, t('select')),
             items.map(row => h('option', { value: row.workspaceId, key: row.workspaceId },
@@ -281,7 +335,7 @@ window.__ModuleLoader__.load({
               disabled, onChange: mode => change({ mode }) })),
           prefs && h(Row, { id: id + '-history', title: t('historyMode'), flag: true,
             detail: t('consent') + (effective === 'off' ? ' ' + t('paused') : '') },
-            h(Toggle, { id: id + '-history', 'aria-describedby': id + '-history-help', value: draft.history,
+            h(Toggle, { id: id + '-history', 'aria-label': t('historyMode'), 'aria-describedby': id + '-history-help', value: draft.history,
               disabled, onChange: history => change({ history }) })),
           pending && Busy(t(dirty ? 'saving' : 'loading')),
           item && h('div', { className: 'dm-actions dm-rule' }, message(t, feedback),
@@ -319,22 +373,26 @@ window.__ModuleLoader__.load({
         : key === 'embeddingUrl' ? t(base ? 'enabled' : 'disabled') : base
       const detail = [help, numeric && t('range', meta), t('defaults', { value: fallback })].filter(Boolean).join(' · ')
       const text = t('resetOne', { name: t(key) })
-      return h(Row, { title: t(key), id, detail, flag, wide, error },
+      // Keep the control aligned even when an edit reveals the reset action.
+      const action = overridden && h('button', { type: 'button', disabled, 'aria-label': text, title: text, className: 'dm-revert',
+        onClick: event => {
+          if (event.detail === 0) event.currentTarget.form?.elements.namedItem(key)?.focus()
+          reset()
+        } }, t('resetField'))
+      return h(Row, { title: t(key), id, detail, flag, wide, error, action },
         key === 'defaultMode' ? h(Mode, { ...props, t, value, onChange: update })
-          : flag ? h(Toggle, { ...props, value, onChange: update })
+          : flag ? h(Toggle, { ...props, 'aria-label': t(key), value, onChange: update })
             : h('input', { ...props, value, autoComplete: 'off', spellCheck: false,
               ...numeric ? { type: 'number', inputMode: 'numeric', step: 1, min: meta.min, max: meta.max }
                 : { type: key === 'embeddingUrl' ? 'url' : 'text', placeholder: key === 'embeddingUrl' ? 'http://127.0.0.1:11434/v1/embeddings' : 'bge-m3' },
               onChange: e => update(e.target.value) }),
-        unit && h('small', { id: id + '-unit' }, t(unit)),
-        overridden && h('button', { type: 'button', onClick: reset, disabled, 'aria-label': text, title: text, className: 'dm-revert' },
-          h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
-            strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: 'M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.8 7.5' }))))
+        unit && h('small', { id: id + '-unit' }, t(unit)))
     }
 
     function Profile({ t, form, live, schema }) {
       const id = useId()
       const root = useRef(null)
+      const problems = useRef(null)
       const [draft, stage] = useState(null)
       const [filter, search] = useState('')
       const [messageKey, notify] = useState('')
@@ -366,7 +424,8 @@ window.__ModuleLoader__.load({
         errors.embeddingModel = t('invalidDeviceModel')
       }
       const dirty = ops.length > 0
-      const invalid = Object.keys(errors)[0]
+      const invalidKeys = Object.keys(errors)
+      const invalid = invalidKeys[0]
       const clear = () => { stage(null); notify('') }
       const change = (key, value, reset = false) => {
         notify('')
@@ -379,17 +438,22 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => {
         if (!focusKey) return
-        root.current?.elements.namedItem(focusKey)?.focus()
+        const target = focusKey === 'summary' ? problems.current : root.current?.elements.namedItem(focusKey)
+        target?.focus()
         focus('')
       }, [focusKey])
+      const reveal = key => {
+        search('')
+        const group = Object.keys(groups).find(name => groups[name].some(([field]) => field === key))
+        expand({ ...expanded, [group]: true })
+        focus(key)
+      }
       const save = async event => {
         event.preventDefault()
         if (disabled || !dirty || conflict) return
         if (invalid) {
-          search('')
-          const group = Object.keys(groups).find(name => groups[name].some(([key]) => key === invalid))
-          expand({ ...expanded, [group]: true })
-          focus(invalid)
+          if (invalidKeys.length > 1) focus('summary')
+          else reveal(invalid)
           return
         }
         setBusy(true)
@@ -403,17 +467,19 @@ window.__ModuleLoader__.load({
       }
       const renderField = field => {
         const [key] = field
+        const overridden = !resets[key] && (Object.hasOwn(values.user ?? {}, key) || !!errors[key] || String(resolved[key]) !== String(bases[key]))
         return h(Field, { key, field, t, id: id + '-' + key, disabled, meta: schema[key].meta, value: resolved[key],
-          error: errors[key], base: bases[key], overridden: !resets[key] && (Object.hasOwn(values.user ?? {}, key) || resolved[key] !== bases[key]),
+          error: errors[key], base: bases[key], overridden,
           update: value => change(key, value), reset: () => change(key, undefined, true) })
       }
-      const rows = []
+      let basics
+      const advanced = []
       for (const [name, entries] of Object.entries(groups)) {
         const list = query ? entries.filter(([key]) => [key, t(name), t(key), labels.zh[key + 'Help'] && t(key + 'Help')]
           .some(text => text && text.toLowerCase().includes(query))) : entries
         if (!list.length) continue
         if (name === 'basics') {
-          rows.push(h('div', { key: name, className: 'dm-card' }, list.map(renderField)))
+          basics = h('div', { className: 'dm-card', role: 'group', 'aria-label': t(name) }, list.map(renderField))
           continue
         }
         const hint = name === 'history' || name === 'vectors' ? t(name + 'Help')
@@ -422,22 +488,29 @@ window.__ModuleLoader__.load({
         const error = entries.find(([key]) => errors[key])
         const changed = entries.some(([key]) => ops.some(op => op.path[0] === key))
         const open = expanded[name] ?? !!query
-        rows.push(h('details', { key: name, className: 'dm-card', open },
-          h('summary', { onClick: e => { e.preventDefault(); expand({ ...expanded, [name]: !open }) } }, t(name),
+        // Settings cycles through explicit tab stops and form controls. Do not
+        // leave collapsed inputs in that list; Profile owns their drafts.
+        advanced.push(h('details', { key: name, open },
+          h('summary', { tabIndex: 0, onClick: e => { e.preventDefault(); expand({ ...expanded, [name]: !open }) } }, h('span', null, t(name)),
             error ? h('small', { className: 'dm-error' }, t('invalid', { field: t(error[0]) }))
-              : changed ? h('small', null, t('pending')) : name === 'vectors' && h('small', null, t(resolved.embeddingUrl ? 'configured' : 'disabled'))),
-          hint && h('div', { className: 'dm-info' }, Info(hint)), h('div', { className: 'dm-rule' }, list.map(renderField))))
+              : changed ? h('small', null, t('pending')) : name === 'vectors' && h('small', null, t(resolved.embeddingUrl ? 'configured' : 'disabled')),
+            h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+              strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: 'm4 6 4 4 4-4' }))),
+          open && hint && h('div', { className: 'dm-info' }, Info(hint)),
+          open && h('div', { className: 'dm-rule' }, list.map(renderField))))
       }
       return h('form', { ref: root, className: 'dm-zone', noValidate: true, onSubmit: save, 'aria-labelledby': id },
         h('div', { className: 'dm-inline' }, h('h3', { id }, t('profile')),
           Button(t('reset'), restore, disabled || (!dirty && !fields.some(([key]) => Object.hasOwn(live.user ?? {}, key))), 'dm-clear')),
-        Info(t('profileHelp')), Info(t('costs')),
-        h('div', { className: 'dm-inline' }, h('input', { type: 'search', value: filter, 'aria-label': t('search'), placeholder: t('searchHint'),
-          onChange: e => { search(e.target.value); expand({}) }, onKeyDown: e => { if (e.key === 'Enter') e.preventDefault() } }),
-        filter && Button(t('clear'), () => search(''), false, 'dm-clear')),
-        rows.length ? rows : Info(t('noMatch')),
+        h('div', null, Info(t('profileHelp')), Info(t('costs'))),
+        h(Search, { t, value: filter, onChange: value => { search(value); expand({}) } }),
+        invalidKeys.length > 1 && h('div', { ref: problems, className: 'dm-problems', role: 'alert', tabIndex: -1, 'aria-label': t('invalidFields') },
+          h('p', null, t('invalidFields')),
+          invalidKeys.map(key => h('button', { key, type: 'button', className: 'dm-clear', onClick: () => reveal(key) }, t(key)))),
+        basics, advanced.length > 0 && h('div', { className: 'dm-card' }, advanced),
+        !basics && !advanced.length && h('p', { className: 'dm-empty dm-sub', role: 'status' }, t('noMatch')),
         busy && Busy(t('saving')),
-        (draft || messageKey) && h('div', { className: 'dm-actions dm-sticky' },
+        (dirty || messageKey || conflict) && h('div', { className: 'dm-actions dm-sticky' },
           conflict ? message(t, 'conflict') : messageKey ? message(t, messageKey) :
             h('span', { role: 'status' }, busy ? t('saving') : invalid ? t('invalid', { field: t(invalid) }) :
               dirty ? t(fields.every(([key]) => resets[key]) ? 'resetHint' : 'pending') : ''),

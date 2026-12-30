@@ -1,10 +1,9 @@
 {
   "name": "@local/dsh-memory",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Automatic cross-session learning, hybrid recall and reversible workspace memory for DeepSeek Harness.",
   "type": "module",
-  "engines": { "dsh": "^0.3.0-rc.2 || 0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
