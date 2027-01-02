@@ -27,7 +27,8 @@ export async function runtimeTest(filename, title, phases, run, options = {}) {
   }
   const skip = !DSH_INSTALL_DIR || !DSH_NODE_EXECUTABLE ? 'Needs a DSH installation and its Node executable' : false
   test(`DSH: ${title}`, { skip }, () => {
-    const base = realpathSync(tmpdir())
+    // Windows TEMP can use an 8.3 alias; DSH registers its native long path.
+    const base = realpathSync.native(tmpdir())
     const root = mkdtempSync(join(base, 'dsh-memory-test-'))
     function checkRoot() {
       assert.equal(realpathSync(root), root)
@@ -39,7 +40,8 @@ export async function runtimeTest(filename, title, phases, run, options = {}) {
         checkRoot()
         execFileSync(DSH_NODE_EXECUTABLE, [filename, '--memory-host', phase], {
           cwd: root, timeout: 12_000, killSignal: 'SIGKILL',
-          env: { DSH_INSTALL_DIR, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: root, TMPDIR: root, TEMP: root, TMP: root },
+          env: { DSH_INSTALL_DIR, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: root, HOME: root, USERPROFILE: root,
+            TMPDIR: root, TEMP: root, TMP: root },
         })
       }
     } finally {

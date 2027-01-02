@@ -133,9 +133,14 @@
 
 HTTP(S) 向量服务仅接受 `localhost`、`127.0.0.1` 或 `[::1]` 的回环地址，不接受凭据、参数、片段或重定向。显式配置后会收到筛选过的查询和候选笔记，请只使用可信的本机服务。仅缓存笔记向量，不持久化查询。未部署时保留空值即可，语义重排不依赖它。
 
-### 可选的 Linux 本机进程
+### 可选的本机进程（Windows、macOS、Linux、Android 及兼容的 POSIX 主机）
 
-仅当主机所有者在 `~/.local/share/dsh-local-ai/embed/` 单独部署并授权时，使用 `local://embeddinggemma-2` 和模型名 `embeddinggemma-2`。它通过私有管道启动固定的 `launch`，不开放端口、不接受网页指定的命令或文件名、不下载模型。主机授权文件 `acceleration.json` 必须包含 `enabled: true`、匹配当前 DSH 数据目录的 `dshHome` 和可信启动器的 `sha256`；文件仅限所有者读写，目录和启动器为 0700。进程按行接收 `{model,input}`，返回 `{backend,data:[{index,embedding}]}`；每个向量 768 维。请只授权自己核验过的安装。
+主机所有者须单独部署和核验启动器及模型。目录固定为 `~/.local/share/dsh-local-ai/embed/`（Windows 为 `%USERPROFILE%\.local\share\dsh-local-ai\embed\`）。仅接受 `local://embeddinggemma-2` 与模型名 `embeddinggemma-2`，不开放端口、不接受网页指定的命令或文件名、不下载模型。
+
+- `acceleration.json` 必须包含 `enabled: true`、与当前 DSH 数据目录绝对路径完全一致的 `dshHome`、启动器原始字节的 64 位小写十六进制 `sha256`。跨平台启动器另须指定 `"launcher": "launch.mjs"`，不接受自定义路径。可选 `idleMs` 范围为 1000–900000。
+- `launch.mjs` 为自包含 Node.js ES 模块（至多 64 KiB），通过一次性私有通道加载已校验的字节，不会再按文件名执行；请使用 `node:` 内置模块，不能依赖相对导入或继承环境。工作目录为 `embed`，`process.argv[2]` 为 `vulkan` 或 `cpu`。启动器负责核验模型及其运行时。标准输入按行接收 `{model,input}`，标准输出每行返回 `{backend,data:[{index,embedding}]}`，每个向量 768 维。Linux 不指定 `launcher` 时仍使用原来的可执行文件 `launch`，通过已校验的文件描述符启动。
+- 请使用普通用户和真实本地目录，不能使用链接。POSIX 主机需要实际和有效 UID 一致、非 root、支持 `O_NOFOLLOW` 和 `O_NONBLOCK`，目录归本用户所有，父目录不能由其他人写入。`embed` 和 Linux 的 `launch` 权限为 0700，授权文件和模块为 0600；macOS 不允许额外的 ACL 授权。Android 请使用应用私有目录而非共享存储。
+- Windows 要求本地固定盘和非提权进程，用系统 Windows PowerShell 只读校验权限：`embed`、授权文件和模块须本人所有，仅本人、SYSTEM 和管理员组可访问；上级目录不得允许其他主体写入。无法核验时不启动。未部署这些文件也可使用关键词检索或显式配置的本机回环服务。
 
 以上表格为未部署时的通用默认值。授权的设备在加载插件时使用以下默认值：关闭额外的会话模型重排，向量阶段最多 4200 ms，先筛 48 条笔记，每批 8 段，最低余弦相似度 70%，至多保留 3 条近邻。显式设置优先。按问题、代码与笔记分别添加检索前缀，再与关键词结果合并；仅查已保存笔记，不扫描仓库或会话日志。Vulkan 失败时尝试同一模型的 CPU 版本，内存不足或超时则保留关键词结果。空闲默认 5 分钟释放模型。自动学习和主对话仍使用原会话模型。
 
